@@ -8,6 +8,7 @@
 export interface RecordedCall {
     host: string;
     url: string;
+    method: string;
     /** The deadline the call asked for, as passed to AbortSignal.timeout. */
     timeoutMs: number;
     body: any;
@@ -46,6 +47,7 @@ export function stubFetch(handler: (call: RecordedCall) => Response | Promise<Re
         const call: RecordedCall = {
             host: new URL(url).hostname,
             url,
+            method: init?.method ?? 'GET',
             timeoutMs: lastTimeoutMs,
             body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
         };

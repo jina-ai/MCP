@@ -101,6 +101,7 @@ Picking a tool:
 - read_url fetches one page as markdown. Pass its \`question\` to get only the answering passages instead of the whole body; this is much cheaper than reading a full page into context.
 - \`search_web\`, \`search_arxiv\`, \`search_ssrn\` and \`read_url\` accept an array on \`query\`/\`url\`; pass an array to run them concurrently instead of repeating single calls.
 - search_arxiv for preprints, search_ssrn for social science and finance, search_jina_blog for Jina's own models and releases.
+- search_images returns its results numbered and their pictures on numbered sheets, so they are compared in one look. To see one whole, pass its \`image\` address to capture_screenshot_url.
 - primer supplies the current time and user location; call it before answering anything time- or location-dependent.`;
 
 // Create the MCP server instance with request-scoped props
@@ -302,12 +303,12 @@ export default {
 				tools: [
 					"primer - Current time, user timezone, location and client context",
 					"read_url - Read a web page or PDF as markdown; pass question for passages instead of the full body",
-					"capture_screenshot_url - Capture a screenshot of a web page",
+					"capture_screenshot_url - Capture a screenshot of a web page; an image URL is returned as the image",
 					"guess_datetime_url - Guess a page publish or last-update datetime with a confidence score",
 					"search_web - Search the web; returns titles, URLs and engine snippets; query accepts an array",
 					"search_arxiv - Search arXiv preprints; query accepts an array",
 					"search_ssrn - Search SSRN working papers; query accepts an array",
-					"search_images - Search the web for images",
+					"search_images - Search the web for images; returns numbered results and their pictures on numbered sheets",
 					"search_jina_blog - Search Jina AI news at jina.ai/news",
 					"sort_by_relevance - Rerank documents by relevance to a query",
 					"deduplicate_strings - Select top-k semantically distinct strings",

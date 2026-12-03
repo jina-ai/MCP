@@ -2,7 +2,8 @@ import { z } from "zod";
 import { stringify as yamlStringify } from "yaml";
 
 import { handleApiError, checkBearerToken } from "../utils/api-error-handler.js";
-import { downloadImages } from "../utils/image-downloader.js";
+import { downloadImages, isPictureUrl, pictureItself } from "../utils/image-downloader.js";
+import { searchImages, type SearchImageArgs } from "../utils/image-search.js";
 import { lazyGreedySelection, lazyGreedySelectionWithSaturation } from "../utils/submodular-optimization.js";
 import { applyTokenGuardrail } from "../utils/token-guardrail.js";
 import {
@@ -21,12 +22,10 @@ import {
 	executeWebSearch,
 	executeArxivSearch,
 	executeSsrnSearch,
-	executeImageSearch,
 	executeJinaBlogSearch,
 	type SearchWebArgs,
 	type SearchArxivArgs,
 	type SearchSsrnArgs,
-	type SearchImageArgs,
 	type SearchJinaBlogArgs,
 	type SearchResultOrError,
 	formatSingleSearchResultToContentItems,
@@ -156,7 +155,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	if (isToolEnabled("capture_screenshot_url")) {
 		server.tool(
 			"capture_screenshot_url",
-			"Screenshot a page as base64 JPEG. Use when the page must be seen rather than read.",
+			"Screenshot a page as base64 JPEG. Use when the page must be seen rather than read. An image URL is returned as the image itself.",
 			{
 				url: z.string().url(),
 				firstScreenOnly: z.boolean().default(false).describe("Capture only the first screen instead of the full page. Faster."),
@@ -165,6 +164,20 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 			async ({ url, firstScreenOnly, return_url }: { url: string; firstScreenOnly: boolean; return_url: boolean }) => {
 				try {
 					const props = getProps();
+
+					// An address that is a picture is shown as that picture, whole: this is how
+					// one result of search_images is looked at. Reader screenshots pages; given
+					// an image it answered with no screenshot at all, and this tool failed.
+					if (await isPictureUrl(url)) {
+						if (return_url) {
+							return { content: [{ type: "text" as const, text: url }] };
+						}
+						const picture = await pictureItself(url, SCREENSHOT_DOWNLOAD_TIMEOUT_MS);
+						if (picture) {
+							return { content: [{ type: "image" as const, data: picture.data, mimeType: picture.mimeType }] };
+						}
+					}
+
 					const headers: Record<string, string> = {
 						'Accept': 'application/json',
 						'Content-Type': 'application/json',
@@ -197,6 +210,16 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 					// anything a caller could act on.
 					const imageUrl = data?.data?.screenshotUrl || data?.data?.pageshotUrl;
 					if (!imageUrl) {
+						// What Reader answers for an image. Its server may not have said so when
+						// asked with HEAD (isPictureUrl), so the address is tried as a picture.
+						const picture = await pictureItself(url, SCREENSHOT_DOWNLOAD_TIMEOUT_MS);
+						if (picture) {
+							return {
+								content: [return_url
+									? { type: "text" as const, text: url }
+									: { type: "image" as const, data: picture.data, mimeType: picture.mimeType }],
+							};
+						}
 						throw new Error("No screenshot URL received from API");
 					}
 
@@ -447,15 +470,16 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 		);
 	}
 
-	// Search Images tool - search for images on the web using Jina Search API
+	// Search Images tool - the results as numbered rows, their pictures on numbered sheets
+	// (utils/image-search.ts)
 	if (isToolEnabled("search_images")) {
 		server.tool(
 			"search_images",
-			"Search the web for images. Returns base64 JPEGs by default.",
+			"Search the web for images. Returns numbered results (title, size, image and page URLs) and their pictures drawn on numbered sheets, about 16 to an image, so all can be compared at a glance.",
 			{
 				query: z.string(),
-				num: z.number().int().min(1).max(10).default(10),
-				return_url: z.boolean().default(false).describe("Return URLs and metadata instead of base64 images."),
+				num: z.number().int().min(1).max(50).default(10),
+				return_url: z.boolean().default(false).describe("Return URLs and metadata only, no pictures."),
 				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
 				location: z.string().optional(),
 				gl: z.string().optional().describe("Country code, e.g. 'de'."),
@@ -470,93 +494,18 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						return tokenError;
 					}
 
-					const searchResult = await executeImageSearch({ query, return_url, tbs, location, gl, hl }, props.bearerToken);
-
-					if ('error' in searchResult) {
-						return createErrorResponse(searchResult.error);
-					}
-
-					// The result set was previously used whole: every image the upstream
-					// returned was downloaded and inlined as base64, so a single call could
-					// push megabytes of image data into the model's context.
-					const data = { results: (searchResult.results || []).slice(0, num) };
-
-					// Prepare response content - always return as list structure for consistency
-					const contentItems: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }> = [];
-
-					if (return_url) {
-						// Return each result as individual text items
-						if (data.results && Array.isArray(data.results)) {
-							for (const result of data.results) {
-								contentItems.push({
-									type: "text" as const,
-									text: yamlStringify(result),
-								});
-							}
-						}
-					} else {
-						// Extract image URLs from search results
-						const imageUrls: string[] = [];
-						if (data.results && Array.isArray(data.results)) {
-							for (const result of data.results) {
-								if (result.imageUrl) {
-									imageUrls.push(result.imageUrl);
-								}
-							}
-						}
-
-						if (imageUrls.length === 0) {
-							throw new Error("No image URLs found in search results");
-						}
-
-						// Download and process images (resize to max 800px, convert to JPEG)
-						// 15 second timeout - returns partial results if timeout occurs
-						const downloadResults = await downloadImages(imageUrls, 3, 15000);
-
-						// Add successful downloads as images
-						const failures: string[] = [];
-						for (const result of downloadResults) {
-							if (result.success && result.data) {
-								contentItems.push({
-									type: "image" as const,
-									data: result.data,
-									mimeType: result.mimeType,
-								});
-							} else {
-								failures.push(`${result.url}: ${result.error || 'unknown error'}`);
-							}
-						}
-
-						// Failures used to be dropped silently, so a query whose results were
-						// all SVG or all hotlink-protected returned an empty *successful*
-						// response - indistinguishable from "no images found".
-						if (contentItems.length === 0) {
-							return createErrorResponse(
-								`Found ${downloadResults.length} image(s) but none could be fetched:\n${failures.join('\n')}`
-							);
-						}
-						if (failures.length > 0) {
-							contentItems.push({
-								type: "text" as const,
-								text: `${failures.length} of ${downloadResults.length} image(s) could not be fetched:\n${failures.join('\n')}`,
-							});
-						}
-					}
-
-					return {
-						content: contentItems,
-					};
+					const answer = await searchImages(
+						{ query, num, return_url, tbs, location, gl, hl },
+						props.bearerToken,
+						isToolEnabled("capture_screenshot_url"),
+					);
+					return 'error' in answer ? createErrorResponse(answer.error) : answer;
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}
 			},
 		);
 	}
-
-
-
-
-
 
 	// Sort by relevance tool - rerank documents using Jina reranker API
 	if (isToolEnabled("sort_by_relevance")) {

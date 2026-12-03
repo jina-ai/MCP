@@ -9,7 +9,11 @@
  * cannot drift from what the code does.
  */
 
-/** One search query against svip.jina.ai. svip answers a search within ~7s or fails. */
+/**
+ * One search query against svip.jina.ai. svip answers a search within ~7s or
+ * fails; an image search may take 8s more to draw its sheets (svip's
+ * SHEET_BUDGET_MS), and answers without them past that.
+ */
 export const SEARCH_REQUEST_TIMEOUT_MS = 30000;
 
 /** One full-page read through r.jina.ai. */

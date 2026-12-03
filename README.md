@@ -65,12 +65,12 @@ For client that does not support remote MCP server yet, you need [`mcp-remote`](
 |-----------|-------------|----------------------|
 | `primer` | Get current contextual information for localized, time-aware responses | No |
 | `read_url` | Read a web page or PDF as markdown. Pass `question` for passages instead of the full body via [Reader API](https://jina.ai/reader) | Optional* |
-| `capture_screenshot_url` | Capture a screenshot of a web page via [Reader API](https://jina.ai/reader) | Optional* |
+| `capture_screenshot_url` | Capture a screenshot of a web page via [Reader API](https://jina.ai/reader). An image URL is returned as the image itself | Optional* |
 | `guess_datetime_url` | Guess a page's publish or last-update datetime, with a confidence score | No |
 | `search_web` | Search the web. Returns titles, URLs and engine snippets via [Reader API](https://jina.ai/reader) | Yes |
 | `search_arxiv` | Search academic papers and preprints on arXiv repository via [Reader API](https://jina.ai/reader) | Yes |
 | `search_ssrn` | Search academic papers on SSRN (Social Science Research Network) via [Reader API](https://jina.ai/reader) | Yes |
-| `search_images` | Search the web for images via [Reader API](https://jina.ai/reader) | Yes |
+| `search_images` | Search the web for images via [Reader API](https://jina.ai/reader). Returns numbered results and their pictures on [numbered sheets](#image-search-on-sheets) | Yes |
 | `search_jina_blog` | Search Jina AI news and blog posts at [jina.ai/news](https://jina.ai/news) | No |
 | `sort_by_relevance` | Rerank documents by relevance to a query via [Reranker API](https://jina.ai/reranker) | Yes |
 | `deduplicate_strings` | Get top-k semantically unique strings via [Embeddings API](https://jina.ai/embeddings) and [submodular optimization](https://jina.ai/news/submodular-optimization-for-diverse-query-generation-in-deepresearch) | Yes |
@@ -238,6 +238,16 @@ Items are kept whole, in order, while they fit. The first that does not fit is c
 The server targets below the limit. It counts tokens with cl100k, the client with its own tokenizer, the cut is a proportional character estimate, and the client measures the serialized JSON payload instead of the raw text. It therefore also enforces a ceiling of 3 bytes per allowed token, which holds across tokenizers for ASCII prose (~3.6 bytes/token) and CJK (~3 bytes/token). Cutting short loses part of the content. A rejected response loses all of it.
 
 Any client can set its own budget with `max_tokens` on the endpoint URL (for example `https://mcp.jina.ai/v1?max_tokens=50000`), and `max_tokens=0` disables truncation entirely. Clients with configurable limits, such as OpenAI Codex (`tool_output_token_limit`), are otherwise left alone.
+
+### Image search on sheets
+
+An image search answers with addresses, and an agent has seen none of the pictures. `search_images` returns the results as numbered rows (title, host, size, `image` and `page` address) and the pictures themselves drawn on sheets, each tile carrying its row's number and cut to what it shows. Ten results are one image; up to 50 (`num`) come on a few, about 16 to a sheet. The agent looks once, picks numbers, and uses those rows.
+
+- To see one result whole, pass its `image` address to `capture_screenshot_url`, which returns an image URL as the image itself (1568 px at most).
+- A row says when its tile is not the image itself: the search engine's thumbnail where the image could not be fetched, or left off the sheet where neither could, with the reason. An address the server could not fetch is one the caller may not be able to fetch either.
+- One result alone comes as itself, not as a sheet. `return_url: true` returns addresses and metadata only.
+
+The sheets are drawn by `svip.jina.ai` (`type=images&sheets=true`), which this tool calls.
 
 ### Several queries or URLs in one call
 

@@ -39,15 +39,6 @@ export interface SearchJinaBlogArgs {
     tbs?: string;
 }
 
-export interface SearchImageArgs {
-    query: string;
-    return_url?: boolean;
-    tbs?: string;
-    location?: string;
-    gl?: string;
-    hl?: string;
-}
-
 export interface SearchResult {
     query: string;
     results: any[];
@@ -464,43 +455,6 @@ export async function executeJinaBlogSearch(
         return { query: searchArgs.query, results: ordered.slice(0, limit).map(entry => entry.post) };
     } catch (error) {
         return { error: `Jina blog search failed for query "${searchArgs.query}": ${error instanceof Error ? error.message : String(error)}` };
-    }
-}
-
-/**
- * Execute a single image search
- */
-export async function executeImageSearch(
-    searchArgs: SearchImageArgs,
-    bearerToken: string
-): Promise<SearchResultOrError> {
-    try {
-        const response = await fetch('https://svip.jina.ai/', {
-            method: 'POST',
-            signal: AbortSignal.timeout(SEARCH_REQUEST_TIMEOUT_MS),
-            headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${bearerToken}`,
-            },
-            body: JSON.stringify({
-                q: searchArgs.query,
-                type: 'images',
-                ...(searchArgs.tbs && { tbs: searchArgs.tbs }),
-                ...(searchArgs.location && { location: searchArgs.location }),
-                ...(searchArgs.gl && { gl: searchArgs.gl }),
-                ...(searchArgs.hl && { hl: searchArgs.hl })
-            }),
-        });
-
-        if (!response.ok) {
-            return { error: `Image search failed for query "${searchArgs.query}": ${await describeApiError(response)}` };
-        }
-
-        const data = await response.json() as any;
-        return { query: searchArgs.query, results: data.results || [] };
-    } catch (error) {
-        return { error: `Image search failed for query "${searchArgs.query}": ${error instanceof Error ? error.message : String(error)}` };
     }
 }
 
