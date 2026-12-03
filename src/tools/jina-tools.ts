@@ -475,7 +475,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	if (isToolEnabled("search_images")) {
 		server.tool(
 			"search_images",
-			"Search the web for images. Returns numbered results (title, size, image and page URLs) and their pictures drawn on numbered sheets, about 16 to an image, so all can be compared at a glance.",
+			"Search the web for images. Returns numbered results (title, size, image and page URLs) and their pictures drawn on numbered sheets, 12 to 16 to an image, so all can be compared at a glance.",
 			{
 				query: z.string(),
 				num: z.number().int().min(1).max(50).default(10),

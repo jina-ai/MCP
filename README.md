@@ -241,7 +241,7 @@ Any client can set its own budget with `max_tokens` on the endpoint URL (for exa
 
 ### Image search on sheets
 
-An image search answers with addresses, and an agent has seen none of the pictures. `search_images` returns the results as numbered rows (title, host, size, `image` and `page` address) and the pictures themselves drawn on sheets, each tile carrying its row's number and cut to what it shows. Ten results are one image; up to 50 (`num`) come on a few, about 16 to a sheet. The agent looks once, picks numbers, and uses those rows.
+An image search answers with addresses, and an agent has seen none of the pictures. `search_images` returns the results as numbered rows (title, host, size, `image` and `page` address) and the pictures themselves drawn on sheets, each tile carrying its row's number and cut to what it shows. Ten results are one image; up to 50 (`num`) come on three or four, 12 to 16 to a sheet. The agent looks once, picks numbers, and uses those rows.
 
 - To see one result whole, pass its `image` address to `capture_screenshot_url`, which returns an image URL as the image itself (1568 px at most).
 - A row says when its tile is not the image itself: the search engine's thumbnail where the image could not be fetched, or left off the sheet where neither could, with the reason. An address the server could not fetch is one the caller may not be able to fetch either.
