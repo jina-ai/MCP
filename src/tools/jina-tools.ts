@@ -31,6 +31,7 @@ import {
 	formatSingleSearchResultToContentItems,
 	formatParallelSearchResultsToContentItems
 } from "../utils/search.js";
+import { executeDeepResearch } from "../utils/deep-research.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 
@@ -795,6 +796,63 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 					return {
 						content: contentItems,
 					};
+				} catch (error) {
+					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			},
+		);
+	}
+
+	// Deep research tool - performs iterative search, read, and reasoning loops via deepsearch.jina.ai
+	if (isToolEnabled("deep_research")) {
+		server.tool(
+			"deep_research",
+			"Perform multi-step deep research and reasoning using Jina DeepSearch (deepsearch.jina.ai). Iteratively plans, searches, reads, reflects, and synthesizes answers with citations.",
+			{
+				query: z.string().describe("The research topic, question, or problem to investigate in depth."),
+				simplify: z.boolean().optional().default(false).describe("If true, removes intermediate <think>...</think> reasoning traces and returns only the final research synthesis."),
+				budget_tokens: z.number().int().min(1000).max(100000).optional().describe("Optional total token budget for the DeepSearch process (covering web searches, reading pages, reflection, and synthesis)."),
+				temperature: z.number().min(0).max(1).optional().describe("Sampling temperature (default 0.7)."),
+			},
+			async ({ query, simplify, budget_tokens, temperature }: {
+				query: string;
+				simplify?: boolean;
+				budget_tokens?: number;
+				temperature?: number;
+			}) => {
+				try {
+					const props = getProps();
+
+					const tokenError = checkBearerToken(props.bearerToken);
+					if (tokenError) {
+						return tokenError;
+					}
+
+					const baseUrl = (props.deepsearchBaseUrl as string) || "https://deepsearch.jina.ai";
+					const result = await executeDeepResearch(
+						{ query, simplify, budget_tokens, temperature },
+						props.bearerToken,
+						baseUrl,
+					);
+
+					if ("error" in result) {
+						return createErrorResponse(result.error);
+					}
+
+					return applyTokenGuardrail(
+						{
+							content: [
+								{
+									type: "text" as const,
+									text: result.content,
+								},
+							],
+						},
+						props.bearerToken,
+						getClientName(),
+						props.apiBaseUrl,
+						props.maxResponseTokens,
+					);
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}

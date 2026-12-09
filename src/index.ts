@@ -13,7 +13,8 @@ const SERVER_NAME: string = packageJson.name;
 
 // Tool tags mapping for filtering
 const TOOL_TAGS: Record<string, string[]> = {
-	search: ["search_web", "search_arxiv", "search_ssrn", "search_images", "search_jina_blog"],
+	search: ["search_web", "search_arxiv", "search_ssrn", "search_images", "search_jina_blog", "deep_research"],
+	research: ["deep_research"],
 	read: ["read_url", "capture_screenshot_url"],
 	utility: ["primer", "guess_datetime_url", "extract_pdf"],
 	rerank: ["sort_by_relevance", "deduplicate_strings"],
@@ -23,7 +24,7 @@ const TOOL_TAGS: Record<string, string[]> = {
 const ALL_TOOLS = [
 	"primer", "read_url", "capture_screenshot_url", "guess_datetime_url",
 	"search_web", "search_arxiv", "search_ssrn", "search_images", "search_jina_blog",
-	"sort_by_relevance", "deduplicate_strings", "extract_pdf"
+	"sort_by_relevance", "deduplicate_strings", "extract_pdf", "deep_research"
 ];
 // Parse tool filter from query parameters
 function parseToolFilter(url: URL): Set<string> | null {
@@ -102,6 +103,7 @@ Picking a tool:
 - \`search_web\`, \`search_arxiv\`, \`search_ssrn\` and \`read_url\` accept an array on \`query\`/\`url\`; pass an array to run them concurrently instead of repeating single calls.
 - search_arxiv for preprints, search_ssrn for social science and finance, search_jina_blog for Jina's own models and releases.
 - search_images returns its results numbered and their pictures on numbered sheets, so they are compared in one look. To see one whole, pass its \`image\` address to capture_screenshot_url.
+- deep_research runs an iterative multi-step search, read and synthesis loop via Jina DeepSearch for complex research questions that need deeper investigation than a single search_web call.
 - primer supplies the current time and user location; call it before answering anything time- or location-dependent.`;
 
 // Create the MCP server instance with request-scoped props
@@ -125,7 +127,7 @@ function createServer(enabledTools: Set<string> | null, props: Record<string, un
 }
 
 export default {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+	async fetch(request: Request, env: Env & { DEEPSEARCH_BASE_URL?: string }, ctx: ExecutionContext) {
 		const url = new URL(request.url);
 		const cf = request.cf;
 
@@ -150,6 +152,7 @@ export default {
 
 		// API base URL for embedding/reranker endpoints (bypasses Cloudflare proxy issues)
 		props.apiBaseUrl = env.API_BASE_URL || 'https://api.jina.ai';
+		props.deepsearchBaseUrl = env.DEEPSEARCH_BASE_URL || 'https://deepsearch.jina.ai';
 
 		// Client identity for the response-size guardrail. This server is stateless -
 		// createMcpHandler gets no `storage`, so WorkerTransport never replays the
@@ -290,7 +293,7 @@ export default {
 				},
 				api_key: {
 					not_needed: "primer, read_url, capture_screenshot_url, guess_datetime_url, search_jina_blog",
-					needed: "search_web, search_arxiv, search_ssrn, search_images, sort_by_relevance, deduplicate_strings, extract_pdf, and read_url with a question (without a key it returns the full page)"
+					needed: "search_web, search_arxiv, search_ssrn, search_images, deep_research, sort_by_relevance, deduplicate_strings, extract_pdf, and read_url with a question (without a key it returns the full page)"
 				},
 				// Printed from the constants the tools use, so this cannot go stale.
 				time_limits: describeLimits(),
@@ -312,7 +315,8 @@ export default {
 					"search_jina_blog - Search Jina AI news at jina.ai/news",
 					"sort_by_relevance - Rerank documents by relevance to a query",
 					"deduplicate_strings - Select top-k semantically distinct strings",
-					"extract_pdf - Extract figures, tables and equations from a PDF"
+					"extract_pdf - Extract figures, tables and equations from a PDF",
+					"deep_research - Perform multi-step deep research and synthesis with citations via Jina DeepSearch"
 				]
 			};
 
