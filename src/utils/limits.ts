@@ -52,6 +52,12 @@ export const SCREENSHOT_DOWNLOAD_TIMEOUT_MS = 20000;
 // 12-16s on three arXiv papers.
 export const RERANK_TIMEOUT_MS = 30000;
 export const EMBEDDINGS_TIMEOUT_MS = 30000;
+/**
+ * One decide call: every question about one state. Measured: three questions
+ * about a sentence 0.25s (median of 20), twenty about a 7,400-token state
+ * 0.3-0.4s, a choice among 255 options 0.3s.
+ */
+export const DECISION_TIMEOUT_MS = 30000;
 /** svip gives one extraction 50s, and the platform in front of it cuts the request at 60s. */
 export const EXTRACT_PDF_TIMEOUT_MS = 90000;
 
@@ -69,6 +75,7 @@ export function describeLimits(): Record<string, string> {
 		capture_screenshot_url: seconds(SCREENSHOT_TIMEOUT_MS),
 		sort_by_relevance: seconds(RERANK_TIMEOUT_MS),
 		deduplicate_strings: seconds(EMBEDDINGS_TIMEOUT_MS),
+		decide: seconds(DECISION_TIMEOUT_MS),
 		extract_pdf: seconds(EXTRACT_PDF_TIMEOUT_MS),
 	};
 }

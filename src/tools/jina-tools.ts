@@ -3,6 +3,7 @@ import { stringify as yamlStringify } from "yaml";
 
 import { handleApiError, checkBearerToken } from "../utils/api-error-handler.js";
 import { downloadImages, isPictureUrl, pictureItself } from "../utils/image-downloader.js";
+import { decide, type DecideArgs } from "../utils/decision.js";
 import { searchImages, type SearchImageArgs } from "../utils/image-search.js";
 import { lazyGreedySelection, lazyGreedySelectionWithSaturation } from "../utils/submodular-optimization.js";
 import { applyTokenGuardrail } from "../utils/token-guardrail.js";
@@ -673,7 +674,43 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 		);
 	}
 
+	// Decide tool - closed questions about a state, each answered with a probability for
+	// every answer offered (utils/decision.ts)
+	if (isToolEnabled("decide")) {
+		server.tool(
+			"decide",
+			"Answer closed questions about a state (a message, a page, a tool call about to run) with jina-decision-v1, with a probability for every answer offered. A question is a choice among options you name, a yes/no, or a score on levels you define. Use to classify, route, grade or filter, and to check untrusted text for prompt injection or unsafe actions. Not for open-ended answers.",
+			{
+				// The API also takes an object or a list and reads it as JSON. Listed as
+				// text alone, because a schema for "any object or list" has untyped parts
+				// that some clients refuse, and one refused tool can cost them the whole
+				// list. An object or list sent anyway is made the JSON it would be read as.
+				state: z.preprocess((value) => (value && typeof value === "object" ? JSON.stringify(value) : value), z.string()).describe("What the questions are about, as text; structured data as JSON. Put in everything a question needs. At most 8191 tokens with each question, so send long text in parts. No images."),
+				questions: z.record(z.object({
+					type: z.enum(["choice", "noul", "score"]).describe("choice: one of the options in `criteria`. noul: yes or no, answered as the probability of yes. score: a level on the scale in `criteria`, answered as the expected level counted from 0."),
+					// The API takes null for no instructions, and for an option with no
+					// description. Both are listed as plain strings for the same reason,
+					// and a null sent anyway is read as the nothing it stands for.
+					instructions: z.preprocess((value) => value ?? undefined, z.string().optional()).describe("The question."),
+					criteria: z.union([z.record(z.preprocess((description) => description ?? "", z.string())), z.array(z.string())]).optional().describe("choice: the options, as {name: description} or a list of names, 2 to 255. score: 2 to 10 level descriptions, lowest first. noul: optional {\"true\": ..., \"false\": ...} saying what yes and no mean."),
+				})).describe("Questions keyed by an id of your choice; the answers come back under the same ids. Each is answered on its own, from the state alone."),
+			},
+			async ({ state, questions }: DecideArgs) => {
+				try {
+					const props = getProps();
 
+					const tokenError = checkBearerToken(props.bearerToken);
+					if (tokenError) {
+						return tokenError;
+					}
+
+					return await decide({ state, questions }, props.bearerToken, props.apiBaseUrl);
+				} catch (error) {
+					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			},
+		);
+	}
 
 	// Extract PDF tool - extract figures, tables, and equations from PDF documents
 	if (isToolEnabled("extract_pdf")) {
