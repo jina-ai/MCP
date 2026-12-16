@@ -18,7 +18,13 @@ async function readErrorDetail(response: Response): Promise<{ text: string; from
 				parsed?.error?.message ??
 				(typeof parsed?.error === "string" ? parsed.error : undefined);
 			if (detail) {
-				return { text: typeof detail === "string" ? detail : JSON.stringify(detail), fromApi: true };
+				// api.jina.ai wraps some reasons one level down, next to a request id:
+				// {"detail": {"message": "Invalid API key", "request_id": "..."}}. The
+				// message is the reason; the whole object used to be quoted as it.
+				const text = typeof detail === "string" ? detail
+					: typeof detail.message === "string" && detail.message ? detail.message
+					: JSON.stringify(detail);
+				return { text, fromApi: true };
 			}
 		} catch {
 			// not JSON, fall through to the raw body

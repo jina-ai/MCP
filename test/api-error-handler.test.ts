@@ -61,6 +61,23 @@ test('a rejected key is told why, not only to set one', async () => {
     assert.match(billing, /^403 Forbidden - Jina billing rejected this API key: Insufficient balance/);
 });
 
+test('a reason the API nests one level down is quoted as the reason, not as the object around it', async () => {
+    // As api.jina.ai answers an unknown key, and a decision that is too long.
+    const unknown = await describeApiError(respond(API, 401,
+        { detail: { message: 'Invalid API key', request_id: 'a07f1aa8093a7f93' }, request_id: 'a07f1aa8093a7f93' }));
+    assert.match(unknown, /Reason given: Invalid API key$/);
+
+    const tooLong = await describeApiError(respond('https://api.jina.ai/v1/decisions', 400,
+        { detail: { message: 'the state is 16830 tokens; the limit is 8191', request_id: '855c9e30c0e7956e' } },
+        { statusText: 'Bad Request' }));
+    assert.equal(tooLong, '400 Bad Request - the state is 16830 tokens; the limit is 8191');
+
+    // Anything else under detail is still passed on whole.
+    const other = await describeApiError(respond(API, 422, { detail: [{ loc: ['body', 'input'], msg: 'field required' }] },
+        { statusText: 'Unprocessable Entity' }));
+    assert.equal(other, '422 Unprocessable Entity - [{"loc":["body","input"],"msg":"field required"}]');
+});
+
 test('a proxy error page is not quoted as the reason for an account error', async () => {
     const message = await describeApiError(respond(SVIP, 401, '<html><body>error</body></html>'));
 
