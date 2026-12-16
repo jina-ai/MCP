@@ -54,8 +54,8 @@ export interface ReadUrlConfig {
     topk?: number;
     /**
      * Have svip put the passages of a question read to jina-decision-v1 after
-     * ranking them. Off unless the server was configured with `?verify=on` or
-     * `?safety_filter=on`: it is not an argument of the tool.
+     * ranking them. Off unless the call asked with `verify` or `safety_filter`,
+     * or the server was configured with `?verify=on` or `?safety_filter=on`.
      */
     verify?: boolean;
 }
@@ -117,10 +117,10 @@ interface Passages {
  * before: the reranker's best passage, unjudged, and the safety filter
  * screens it if it is on.
  *
- * Asking is a choice of whoever configures the server (`?verify=on`), off by
- * default: it changes which passage comes first, adds a call to a second
- * model on the caller's key and about 0.14 s, and puts a note or a warning
- * into results that had none.
+ * Asking is a choice of the caller (the `verify` argument) or of whoever
+ * configures the server (`?verify=on`), off by default: it changes which
+ * passage comes first, adds a call to a second model on the caller's key and
+ * about 0.14 s, and puts a note or a warning into results that had none.
  */
 const ANSWERED_THRESHOLD = 0.5;
 const INJECTION_THRESHOLD = 0.5;

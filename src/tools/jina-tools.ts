@@ -79,17 +79,39 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	});
 	// Helper to check if a tool is enabled
 	const isToolEnabled = (toolName: string) => enabledTools === null || enabledTools.has(toolName);
-	// The last step of every tool that returns web text: with ?safety_filter=on,
-	// what is about to be sent is screened for prompt injection (utils/safety.ts).
+	// The two checks by jina-decision-v1 are off until asked for. A call asks with
+	// the argument; ?safety_filter=on or ?verify=on in the endpoint URL asks for
+	// every call of the connection, whatever the argument says. Worded once, so
+	// the tools that take the argument describe it the same way.
+	//
+	// An argument a model can set is a cost a model can run up, and its
+	// description is paid for in every tool list, so the wording was tried on
+	// 22 tasks with Claude Haiku and Sonnet (whole sessions in Claude Code) and
+	// gemma-4-12b and qwen3.6-35b (first call). On 12 tasks that ask for nothing
+	// of the kind, no model set `safety_filter`, and one set `verify`: Haiku,
+	// asked whether a page mentions a thing. Asked to screen, they set
+	// `safety_filter` on 18 of 20 tasks and `verify` on 4 of 4; the two misses
+	// are one task, where Haiku put the result to `decide` instead. Given a link
+	// from a stranger and no request, Haiku and Sonnet set the filter on 1 of 4
+	// each, the local models on none. Every boolean was written as one. A wording
+	// 2.4 times as long, which named the model and described the warning, gave
+	// 19 of 20, so the short one is used: seven arguments add 967 bytes to the
+	// tool list, where the long one added 1,672.
+	const SAFETY_FILTER_ARG = z.boolean().optional().describe("Screen the returned text for prompt injection. Costs extra tokens. Default false.");
+	const VERIFY_ARG = z.boolean().optional().describe("Check that a passage answers `question`; if none does, the result says `answered: false`. Costs extra tokens. Default false.");
+
 	// The fields of a read result written by the caller (`question`) or by this server.
 	const READ_OWN_FIELDS = ['question', 'note', 'warning'];
 
-	// `screened[i]` marks a content item svip has already judged; `own` are the
-	// caller's and this server's words in the result, which are not web text.
-	const screen = <T extends { content: Array<{ type: string; text?: string }>; isError?: boolean }>(response: T, screened?: boolean[], own?: string[]) => {
+	// The last step of every tool that returns web text: when the call or the
+	// endpoint URL asked for it, what is about to be sent is screened for prompt
+	// injection (utils/safety.ts). `screened[i]` marks a content item svip has
+	// already judged; `own` are the caller's and this server's words in the
+	// result, which are not web text.
+	const screen = <T extends { content: Array<{ type: string; text?: string }>; isError?: boolean }>(response: T, asked: boolean | undefined, screened?: boolean[], own?: string[]) => {
 		const props = getProps();
 		return applySafetyFilter(response, {
-			enabled: Boolean(props.safetyFilter),
+			enabled: Boolean(asked || props.safetyFilter),
 			bearerToken: props.bearerToken,
 			apiBaseUrl: props.apiBaseUrl,
 			screened,
@@ -104,13 +126,14 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	const runSearchTool = async <T extends { query: string }>(
 		query: string | string[],
 		toArgs: (query: string) => T,
-		search: (args: T) => Promise<SearchResultOrError>
+		search: (args: T) => Promise<SearchResultOrError>,
+		safetyFilter?: boolean
 	) => {
 		if (typeof query === 'string' || query.length === 1) {
 			const result = await search(toArgs(typeof query === 'string' ? query : query[0]));
 			return 'error' in result
 				? createErrorResponse(`Error: ${result.error}`)
-				: screen({ content: formatSingleSearchResultToContentItems(result) });
+				: screen({ content: formatSingleSearchResultToContentItems(result) }, safetyFilter);
 		}
 
 		const results = await executeParallelSearches([...new Set(query)].map(toArgs), search, { timeout: PARALLEL_SEARCH_TIMEOUT_MS });
@@ -118,7 +141,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 		// A query that failed is this server's own sentence, not web text.
 		return results.every((result) => 'error' in result)
 			? { content, isError: true }
-			: screen({ content }, results.map((result) => 'error' in result), results.flatMap((result) => ('error' in result ? [] : ownFields({ query: result.query }, ['query']))));
+			: screen({ content }, safetyFilter, results.map((result) => 'error' in result), results.flatMap((result) => ('error' in result ? [] : ownFields({ query: result.query }, ['query']))));
 	};
 
 
@@ -299,14 +322,17 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				chunk_size: z.number().int().min(1).max(4096).optional().describe("Passage size in words, default 100. Larger gives more surrounding context, smaller pinpoints the answer. Comparable across scripts. Needs `question`."),
 				topk: z.number().int().min(1).max(50).optional().describe("Passages to return, default 1. Needs `question`."),
 				ocr: z.boolean().optional().describe("Read the rendered page as an image with jina-ocr-v1 instead of its HTML. Use for scanned documents and PDFs whose text is not in the markup, and to keep formulas and table structure. Parses ONE page per call, page 1 unless `page` says otherwise, and costs about 40x the tokens per page, so leave off unless the HTML path has failed you."),
-				page: z.number().int().min(1).optional().describe("Which page the OCR pass should parse, 1-based. Needs `ocr`; the HTML path returns the whole document at once.")
+				page: z.number().int().min(1).optional().describe("Which page the OCR pass should parse, 1-based. Needs `ocr`; the HTML path returns the whole document at once."),
+				verify: VERIFY_ARG,
+				safety_filter: SAFETY_FILTER_ARG
 			},
-			async ({ url, withAllLinks, withAllImages, question, chunk_size, topk, ocr, page }: { url: string | string[]; withAllLinks?: boolean; withAllImages?: boolean; question?: string; chunk_size?: number; topk?: number; ocr?: boolean; page?: number }) => {
+			async ({ url, withAllLinks, withAllImages, question, chunk_size, topk, ocr, page, verify: verifyAsked, safety_filter }: { url: string | string[]; withAllLinks?: boolean; withAllImages?: boolean; question?: string; chunk_size?: number; topk?: number; ocr?: boolean; page?: number; verify?: boolean; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
-					// A question read is put to the decision model when the server was set up with
-					// ?verify=on, or with ?safety_filter=on, which screens its passages that way.
-					const verify = Boolean(props.verify || props.safetyFilter);
+					// A question read is put to the decision model when the call or the endpoint
+					// URL asked for `verify`, or for the safety filter, which screens the
+					// passages of a question read in that same call.
+					const verify = Boolean(verifyAsked || props.verify || safety_filter || props.safetyFilter);
 
 					// A question-grounded read is two steps: passages from svip and, if
 					// that yields nothing, the full page. Both have to fit, so it gets
@@ -332,7 +358,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 								type: "text" as const,
 								text: yamlStringify(result.structuredData),
 							}],
-						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), [result.screened === true], ownFields(result.structuredData, READ_OWN_FIELDS));
+						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), safety_filter, [result.screened === true], ownFields(result.structuredData, READ_OWN_FIELDS));
 					}
 
 					// Handle multiple URLs with parallel reading
@@ -374,7 +400,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						// flags still line up with the items that are left.
 						return screen(await applyTokenGuardrail({
 							content: contentItems,
-						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), screened, results.flatMap((result) => ('success' in result && result.success ? ownFields(result.structuredData, READ_OWN_FIELDS) : [])));
+						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), safety_filter, screened, results.flatMap((result) => ('success' in result && result.success ? ownFields(result.structuredData, READ_OWN_FIELDS) : [])));
 					}
 
 					return createErrorResponse("Invalid URL format");
@@ -396,9 +422,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
 				location: z.string().optional(),
 				gl: z.string().optional().describe("Country code, e.g. 'de'."),
-				hl: z.string().optional().describe("Language code, e.g. 'zh-cn'.")
+				hl: z.string().optional().describe("Language code, e.g. 'zh-cn'."),
+				safety_filter: SAFETY_FILTER_ARG
 			},
-			async ({ query, num, tbs, location, gl, hl }: { query: string | string[]; num: number; tbs?: string; location?: string; gl?: string; hl?: string }) => {
+			async ({ query, num, tbs, location, gl, hl, safety_filter }: { query: string | string[]; num: number; tbs?: string; location?: string; gl?: string; hl?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
 
@@ -407,7 +434,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						return tokenError;
 					}
 
-					return await runSearchTool(query, (q) => ({ query: q, num, tbs, location, gl, hl }), (args: SearchWebArgs) => executeWebSearch(args, props.bearerToken));
+					return await runSearchTool(query, (q) => ({ query: q, num, tbs, location, gl, hl }), (args: SearchWebArgs) => executeWebSearch(args, props.bearerToken), safety_filter);
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}
@@ -424,9 +451,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 			{
 				query: z.union([z.string(), z.array(z.string()).min(1).max(MAX_BATCH_SIZE)]),
 				num: z.number().int().min(1).max(10).default(10),
-				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year).")
+				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
+				safety_filter: SAFETY_FILTER_ARG
 			},
-			async ({ query, num, tbs }: { query: string | string[]; num: number; tbs?: string }) => {
+			async ({ query, num, tbs, safety_filter }: { query: string | string[]; num: number; tbs?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
 
@@ -435,7 +463,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						return tokenError;
 					}
 
-					return await runSearchTool(query, (q) => ({ query: q, num, tbs }), (args: SearchArxivArgs) => executeArxivSearch(args, props.bearerToken));
+					return await runSearchTool(query, (q) => ({ query: q, num, tbs }), (args: SearchArxivArgs) => executeArxivSearch(args, props.bearerToken), safety_filter);
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}
@@ -451,9 +479,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 			{
 				query: z.union([z.string(), z.array(z.string()).min(1).max(MAX_BATCH_SIZE)]),
 				num: z.number().int().min(1).max(10).default(10),
-				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year).")
+				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
+				safety_filter: SAFETY_FILTER_ARG
 			},
-			async ({ query, num, tbs }: { query: string | string[]; num: number; tbs?: string }) => {
+			async ({ query, num, tbs, safety_filter }: { query: string | string[]; num: number; tbs?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
 
@@ -462,7 +491,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						return tokenError;
 					}
 
-					return await runSearchTool(query, (q) => ({ query: q, num, tbs }), (args: SearchSsrnArgs) => executeSsrnSearch(args, props.bearerToken));
+					return await runSearchTool(query, (q) => ({ query: q, num, tbs }), (args: SearchSsrnArgs) => executeSsrnSearch(args, props.bearerToken), safety_filter);
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}
@@ -478,9 +507,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 			{
 				query: z.union([z.string(), z.array(z.string()).min(1).max(MAX_BATCH_SIZE)]),
 				num: z.number().int().min(1).max(100).default(30),
-				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year).")
+				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
+				safety_filter: SAFETY_FILTER_ARG
 			},
-			async ({ query, num, tbs }: { query: string | string[]; num: number; tbs?: string }) => {
+			async ({ query, num, tbs, safety_filter }: { query: string | string[]; num: number; tbs?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
 
@@ -493,7 +523,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 					// Optional semantic reordering of the lexically matched posts
 					const rerankConfig = { bearerToken: props.bearerToken, apiBaseUrl: props.apiBaseUrl };
 
-					return await runSearchTool(query, (q) => ({ query: q, num, tbs }), (args: SearchJinaBlogArgs) => executeJinaBlogSearch(args, ghostApiKey, rerankConfig));
+					return await runSearchTool(query, (q) => ({ query: q, num, tbs }), (args: SearchJinaBlogArgs) => executeJinaBlogSearch(args, ghostApiKey, rerankConfig), safety_filter);
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}
@@ -514,9 +544,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
 				location: z.string().optional(),
 				gl: z.string().optional().describe("Country code, e.g. 'de'."),
-				hl: z.string().optional().describe("Language code, e.g. 'zh-cn'.")
+				hl: z.string().optional().describe("Language code, e.g. 'zh-cn'."),
+				safety_filter: SAFETY_FILTER_ARG
 			},
-			async ({ query, num, return_url, tbs, location, gl, hl }: SearchImageArgs & { num: number }) => {
+			async ({ query, num, return_url, tbs, location, gl, hl, safety_filter }: SearchImageArgs & { num: number; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
 
@@ -531,7 +562,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						isToolEnabled("capture_screenshot_url"),
 					);
 					// Only the rows are text from the web. With sheets, what follows them is this server's own line on how to read the sheets.
-					return 'error' in answer ? createErrorResponse(answer.error) : screen(answer, answer.content.map((_, index) => !return_url && index > 0));
+					return 'error' in answer ? createErrorResponse(answer.error) : screen(answer, safety_filter, answer.content.map((_, index) => !return_url && index > 0));
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}

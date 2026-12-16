@@ -2,11 +2,15 @@
  * The safety filter: web text is put to jina-decision-v1 before the model
  * reads it, and text that tries to instruct the model is announced.
  *
- * Off unless the endpoint URL says `?safety_filter=on`. It is set by whoever
- * configures the server and not by a tool argument, because the model cannot
- * know which page is hostile before it has read it. It is off by default
- * because it costs what it screens: one decision call for every 16 KB
- * returned, 4,000 to 6,000 tokens each on the caller's key.
+ * Off until asked for, in one of two ways. A call asks with the
+ * `safety_filter` argument of `read_url` and the search tools, which is how a
+ * user, or the model for a source it has reason to distrust, screens one
+ * result. `?safety_filter=on` in the endpoint URL asks for every call of a
+ * connection, whatever the argument says: whoever configures the server can
+ * have everything screened without relying on a model that cannot know which
+ * page is hostile before it has read it. It is off by default because it
+ * costs what it screens: one decision call for every 16 KB returned, 4,000
+ * to 6,000 tokens each on the caller's key.
  *
  * A `read_url` with a `question` is screened by svip instead: with the filter
  * on, the read asks svip to verify its passages, and svip judges them in the
