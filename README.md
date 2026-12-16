@@ -82,6 +82,9 @@ The endpoint `/sse` is an alias of `/v1` for existing configurations. Both use t
 
 Tools marked Optional work without a key at a lower [rate limit](https://jina.ai/api-dashboard/rate-limit). `read_url` and the search tools other than `search_images` accept an array of up to 5 URLs or queries and process them concurrently, with the other arguments applied to every entry.
 
+<details>
+<summary>Tool details</summary>
+
 ### `read_url`
 
 A plain read returns the whole page as Markdown. With `question`, the page is split into passages, [Reranker](https://jina.ai/reranker) ranks them against the question, and only the best are returned. This costs far fewer tokens than the full page. `topk` sets the number of passages (default 1) and `chunk_size` their target length in words (default 100). A key is required; without one the full page is returned.
@@ -184,6 +187,8 @@ Probabilities are normalized over the answers offered, so a question always retu
 ```
 
 The result carries `pack`, `catalog_version`, `catalog_source`, `truncated`, and `results` keyed by question id. Each result has `label`, `type`, `title`, and the non-empty `atlas` and OWASP mappings (`owasp_llm`, `owasp_agentic`, `owasp_skills`, `owasp_threats`), with `probability` for a `noul`, `choice` and `confidence` for a `choice`, or the expected `score` and most probable level description in `level` for a `score`. A `noul` is `trigger` at or above `trigger_min`, `clear` at or below `clear_max`, otherwise `abstain`; a `choice` is its option at or above `min_confidence`, otherwise `abstain`; a `score` is the most probable level with the expected level in `score`. Questions whose `state_format.kind` is `object` require `state` as a JSON object or its JSON string.
+
+</details>
 
 ## Tool filtering
 
