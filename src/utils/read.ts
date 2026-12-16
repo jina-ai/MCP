@@ -1,5 +1,5 @@
 import { withDeadline } from "./timeout.js";
-import { PASSAGE_BUDGET_MS, PASSAGE_REQUEST_TIMEOUT_MS, READ_REQUEST_TIMEOUT_MS } from "./limits.js";
+import { MAX_READ_BODY_BYTES, MAX_READ_CHARS, PASSAGE_BUDGET_MS, PASSAGE_REQUEST_TIMEOUT_MS, READ_REQUEST_TIMEOUT_MS } from "./limits.js";
 
 /** Passage size for question-grounded reads, in words. Counted in words in every script. */
 export const DEFAULT_SNIPPET_CHUNK_SIZE = 100;
@@ -269,10 +269,97 @@ async function readWithQuestion(
 /**
  * Core function to read and extract content from a URL
  */
+/**
+ * How much of the reader's answers a tool call may still take. One budget is
+ * shared by the pages of a call, because it is their sum that has to fit in
+ * the Worker (MAX_READ_BODY_BYTES in utils/limits.ts).
+ */
+export interface ReadBudget {
+    bytesLeft: number;
+}
+
+export const newReadBudget = (bytes: number = MAX_READ_BODY_BYTES): ReadBudget => ({ bytesLeft: bytes });
+
+/** The megabytes a call takes, as the error says them. */
+const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
+
+export const PAGE_TOO_LARGE = `Page too large: a read_url call takes at most ${megabytes(MAX_READ_BODY_BYTES)} of text over all its pages, and this page goes past that. Pass \`question\` to get only the passages that matter.`;
+
+/**
+ * The body of a reader answer as JSON, read only as far as the budget goes.
+ *
+ * `response.json()` takes the whole body, whatever its size. This reads it
+ * piece by piece and stops, dropping the connection, at the piece that
+ * crosses the budget: `null` is a page too large to take.
+ */
+async function jsonWithin(response: Response, budget: ReadBudget): Promise<any | null> {
+    if (!response.body) {
+        const text = await response.text();
+        if (text.length > budget.bytesLeft) return null;
+        budget.bytesLeft -= text.length;
+        return JSON.parse(text);
+    }
+
+    // Decoded piece by piece, so the bytes of a piece are gone before the next
+    // arrives and the body is never held twice over as bytes.
+    //
+    // The pages of a call arrive together and draw on one budget. The page
+    // that crosses it gives back what it had taken, so that it alone is
+    // refused: without that, three pages of 3 MB would each be stopped a
+    // little short of their end, where any two of them fit.
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const parts: string[] = [];
+    let taken = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        taken += value.byteLength;
+        budget.bytesLeft -= value.byteLength;
+        if (budget.bytesLeft < 0) {
+            budget.bytesLeft += taken;
+            await reader.cancel().catch(() => undefined);
+            return null;
+        }
+        parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+    return JSON.parse(parts.join(''));
+}
+
+/**
+ * Keep the page text of a call's results within `limit` characters, taking
+ * the pages in the order given. A page that does not fit is cut where the
+ * budget ends and says so in its `note`, ahead of the text.
+ */
+export function capPageText(pages: Array<Record<string, any>>, limit: number = MAX_READ_CHARS): void {
+    let left = limit;
+    for (const page of pages) {
+        const content = page.content;
+        if (typeof content !== 'string') continue;
+        if (content.length <= left) {
+            left -= content.length;
+            continue;
+        }
+
+        // Not between the two halves of one character.
+        const last = content.charCodeAt(left - 1);
+        const kept = content.slice(0, last >= 0xd800 && last <= 0xdbff ? left - 1 : left);
+        const cut = `Cut: this page has ${content.length} characters and a read_url call returns at most ${limit}, so ${kept.length > 0 ? `only the first ${kept.length} are here` : 'none of it is here'}. Pass \`question\` to get the passages that matter.`;
+
+        // `content` is put back last, so the note stays ahead of the text.
+        delete page.content;
+        page.note = page.note ? `${page.note} ${cut}` : cut;
+        page.content = kept;
+        left = 0;
+    }
+}
+
 export async function readUrlFromConfig(
     urlConfig: ReadUrlConfig,
     bearerToken?: string,
-    clientIp?: string
+    clientIp?: string,
+    budget: ReadBudget = newReadBudget()
 ): Promise<ReadUrlResponse> {
     try {
         // The URL goes upstream as given. r.jina.ai already adds a missing scheme,
@@ -378,7 +465,11 @@ export async function readUrlFromConfig(
             return { error: `HTTP ${response.status}: ${reason || response.statusText}`, url: urlConfig.url };
         }
 
-        const data = await response.json() as any;
+        const data = await jsonWithin(response, budget);
+
+        if (data === null) {
+            return { error: PAGE_TOO_LARGE, url: urlConfig.url };
+        }
 
         if (!data.data) {
             return { error: "Invalid response data from r.jina.ai", url: urlConfig.url };
@@ -453,7 +544,8 @@ export async function executeParallelUrlReads(
     urlConfigs: ReadUrlConfig[],
     bearerToken?: string,
     timeout: number = READ_REQUEST_TIMEOUT_MS,
-    clientIp?: string
+    clientIp?: string,
+    budget: ReadBudget = newReadBudget()
 ): Promise<ReadUrlResponse[]> {
     // Per-URL deadline. The whole batch used to be raced against one rejecting
     // timeout, so one slow page threw away every read that had already
@@ -461,7 +553,7 @@ export async function executeParallelUrlReads(
     return Promise.all(
         urlConfigs.map((urlConfig) =>
             withDeadline<ReadUrlResponse>(
-                () => readUrlFromConfig(urlConfig, bearerToken, clientIp),
+                () => readUrlFromConfig(urlConfig, bearerToken, clientIp, budget),
                 timeout,
                 () => ({ error: `Read timed out after ${timeout}ms`, url: urlConfig.url })
             )

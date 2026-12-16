@@ -345,7 +345,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						const singleUrl = typeof url === 'string' ? url : url[0];
 
 						// Import the utility function
-						const { readUrlFromConfig } = await import("../utils/read.js");
+						const { readUrlFromConfig, capPageText } = await import("../utils/read.js");
 
 						// Use the shared utility function
 						const result = await readUrlFromConfig({ url: singleUrl, withAllLinks: withAllLinks || false, withAllImages: withAllImages || false, question, chunk_size, topk, ocr, page, verify }, props.bearerToken, props.clientIp);
@@ -353,6 +353,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						if ('error' in result) {
 							return createErrorResponse(result.error);
 						}
+
+						// A page past what a call returns is cut here, before it is
+						// written out several times over (utils/limits.ts).
+						capPageText([result.structuredData]);
 
 						return screen(await applyTokenGuardrail({
 							content: [{
@@ -371,10 +375,13 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						);
 
 						// Import the utility functions
-						const { executeParallelUrlReads } = await import("../utils/read.js");
+						const { executeParallelUrlReads, capPageText } = await import("../utils/read.js");
 
 						// Execute parallel URL reads using the utility
 						const results = await executeParallelUrlReads(uniqueUrls, props.bearerToken, readTimeout, props.clientIp);
+
+						// The pages share what a call returns, in the order asked for.
+						capPageText(results.flatMap((result) => ('success' in result && result.success ? [result.structuredData] : [])));
 
 						// Format results for consistent output
 						const contentItems: Array<{ type: 'text'; text: string }> = [];

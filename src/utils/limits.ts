@@ -76,6 +76,30 @@ export const EXTRACT_PDF_TIMEOUT_MS = 90000;
 /** Arrays accepted by the search tools and read_url. */
 export const MAX_BATCH_SIZE = 5;
 
+/**
+ * What one read_url call takes from the reader, over all its pages: the bytes
+ * of the reader's answers, and of those the characters of page text that go
+ * into the result.
+ *
+ * The reader returns a page whole, however long, and this Worker is stopped
+ * at 128 MB. A read costs many times the size of its page, because the answer
+ * is held as bytes, as a parsed string, as YAML and as the response all at
+ * once. Measured on this code before the limits, in two runs: about 40 MB for
+ * a page of 2 MB, 75 to 85 MB for 5 MB, 136 MB for 7.5 MB, 141 to 171 MB for
+ * 10 MB, 251 MB for 20 MB, and 136 MB for five pages of 2 MB in one call. In
+ * 44 hours of production the Worker was stopped for memory in 191 different
+ * minutes, 23 of them while it was sending a result of 22 to 40 MB, and a
+ * stop also ends the other requests the instance was serving.
+ *
+ * Past MAX_READ_BODY_BYTES a page is refused with an error that says so, where
+ * it used to stop the Worker. Past MAX_READ_CHARS the text is cut and a note
+ * says how much is missing: 2,000,000 characters are about 500,000 tokens,
+ * more than a model reads in one result. With both, the same measurement
+ * stays at 74 MB or less, 20 MB pages and five pages at once included.
+ */
+export const MAX_READ_BODY_BYTES = 8 * 1024 * 1024;
+export const MAX_READ_CHARS = 2_000_000;
+
 const seconds = (ms: number) => `${ms / 1000}s`;
 
 /** The limits as callers experience them, for the `/` info page. */
@@ -83,6 +107,7 @@ export function describeLimits(): Record<string, string> {
 	return {
 		search: `${seconds(SEARCH_REQUEST_TIMEOUT_MS)} per query, up to ${MAX_BATCH_SIZE} queries per call`,
 		read_url: `${seconds(READ_REQUEST_TIMEOUT_MS)} per page, up to ${MAX_BATCH_SIZE} pages per call`,
+		read_url_size: `${MAX_READ_BODY_BYTES / (1024 * 1024)} MB of page text taken per call, ${MAX_READ_CHARS.toLocaleString('en-US')} characters of it returned`,
 		read_url_with_question: `${seconds(PASSAGE_REQUEST_TIMEOUT_MS)} for the passages, then ${seconds(READ_REQUEST_TIMEOUT_MS)} for the full page if none came back`,
 		capture_screenshot_url: seconds(SCREENSHOT_TIMEOUT_MS),
 		sort_by_relevance: seconds(RERANK_TIMEOUT_MS),

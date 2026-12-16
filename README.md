@@ -113,6 +113,8 @@ With `ocr`, the rendered page is read as an image by [jina-ocr-v1](https://jina.
 
 Claude Code, Claude Desktop and Cursor reject tool responses above 25,000 tokens. For these clients the server truncates a `read_url` response to fit and appends a `[jina-mcp]` note that states what was cut. The query parameter `max_tokens` on the endpoint URL sets this budget for any client, and `max_tokens=0` disables truncation.
 
+A `read_url` call takes at most 8 MB of page text from the reader over all its URLs, and a page that goes past that returns an error. Of the text it takes, a call returns at most 2,000,000 characters. A longer page is cut there, and a `note` ahead of the text states the full length. For a page of that size, `question` returns the passages that matter.
+
 ### `search_images`
 
 `search_images` returns the results as numbered rows with the title, host, size, and the `image` and `page` URLs. It also returns the pictures on sheets of up to 16 tiles, each tile labelled with the number of its row, so that a model compares all results in one view. `num` accepts up to 50 results. Passing the `image` URL of a row to `capture_screenshot_url` returns that picture in full, and `return_url: true` returns the rows without the sheets.
