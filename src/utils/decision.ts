@@ -12,9 +12,10 @@
  * them. What is said below about the API was read off the live endpoint on
  * 2026-12-15; where the model card says otherwise, the endpoint is followed.
  *
- * Not checked here: length. The API takes a question of up to 8,191 tokens
- * together with its state and says so in its refusal, with the count, which is
- * passed on. The tokens cannot be counted from here.
+ * Not checked here: length. The API takes a question of up to 32,767 tokens
+ * together with its state (8,191 until 2026-12-15, when the endpoint was raised
+ * to the 32K of the model card) and says so in its refusal, with the count,
+ * which is passed on. The tokens cannot be counted from here.
  */
 import { stringify as yamlStringify } from "yaml";
 import { handleApiError } from "./api-error-handler.js";

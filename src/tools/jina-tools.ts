@@ -685,7 +685,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				// text alone, because a schema for "any object or list" has untyped parts
 				// that some clients refuse, and one refused tool can cost them the whole
 				// list. An object or list sent anyway is made the JSON it would be read as.
-				state: z.preprocess((value) => (value && typeof value === "object" ? JSON.stringify(value) : value), z.string()).describe("What the questions are about, as text; structured data as JSON. Put in everything a question needs. At most 8191 tokens with each question, so send long text in parts. No images."),
+				state: z.preprocess((value) => (value && typeof value === "object" ? JSON.stringify(value) : value), z.string()).describe("What the questions are about, as text; structured data as JSON. Put in everything a question needs. At most 32767 tokens with each question, so send longer text in parts. No images."),
 				// Listed as an array of {id, ...}, the shape a small model gets right. The
 				// object keyed by id that the API takes is read as the same (listedQuestions).
 				questions: z.preprocess(listedQuestions, z.array(z.object({

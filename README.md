@@ -160,7 +160,7 @@ severity:
     "4": 0.4987
 ```
 
-Each question is answered independently and must fit, together with the state, within 8,191 tokens, so longer text is sent in parts. Probabilities are rounded to four decimals.
+Each question is answered independently and must fit, together with the state, within 32,767 tokens, so longer text is sent in parts. Probabilities are rounded to four decimals.
 
 Probabilities are normalized over the answers offered, so a question always returns one of them. When none of the options may apply, or the text may not contain the answer, the question should be a `choice` with an option such as `other` or `not stated`. A `noul` has no such option and returns a guess, in most cases no.
 

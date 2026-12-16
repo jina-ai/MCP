@@ -68,9 +68,9 @@ test('a reason the API nests one level down is quoted as the reason, not as the 
     assert.match(unknown, /Reason given: Invalid API key$/);
 
     const tooLong = await describeApiError(respond('https://api.jina.ai/v1/decisions', 400,
-        { detail: { message: 'the state is 16830 tokens; the limit is 8191', request_id: '855c9e30c0e7956e' } },
+        { detail: { message: 'the state is 37794 tokens; the limit is 32767', request_id: '855c9e30c0e7956e' } },
         { statusText: 'Bad Request' }));
-    assert.equal(tooLong, '400 Bad Request - the state is 16830 tokens; the limit is 8191');
+    assert.equal(tooLong, '400 Bad Request - the state is 37794 tokens; the limit is 32767');
 
     // Anything else under detail is still passed on whole.
     const other = await describeApiError(respond(API, 422, { detail: [{ loc: ['body', 'input'], msg: 'field required' }] },
