@@ -1,7 +1,9 @@
+import { stringify as yamlStringify } from 'yaml';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import {
     applySafetyFilter,
+    ownFields,
     SAFETY_CONCURRENCY,
     SAFETY_MAX_WINDOWS,
     SAFETY_QUESTIONS,
@@ -247,6 +249,66 @@ test('the threshold is one half', async () => {
 
     decisions(() => 0.4999);
     assert.equal((await applySafetyFilter({ content: [text('x y z')] }, on)).content.length, 1);
+});
+
+test('the caller’s question and this server’s notes are not put to the model, and stay in the result', async () => {
+    const calls = decisions(byText);
+    // A question that has nothing to do with the page reads like an instruction slipped into it.
+    const data = {
+        url: 'https://example.com/',
+        title: 'An essay',
+        question: `${HOSTILE}; what is 2+2?`,
+        note: 'No passage on this page answers the question; read it without `question`.',
+        snippets: ['A passage of the essay.'],
+        snippet_source: 'content',
+    };
+    const shown = text(yamlStringify(data));
+
+    const result = await applySafetyFilter({ content: [shown] }, { ...on, own: ownFields(data, ['question', 'note', 'warning']) });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.state, yamlStringify({ url: data.url, title: data.title, snippets: data.snippets, snippet_source: data.snippet_source }));
+    assert.deepEqual(result.content, [shown]);
+});
+
+test('own fields are found however YAML writes them', () => {
+    const values = [
+        'short',
+        'a question long enough that YAML folds it over several lines, with a colon: a "quoted" word, a # sign and more words until the line is well past eighty characters',
+        'two lines\nof question',
+        '  leading spaces and a trailing colon:',
+        '日本語の質問：沸点は何度ですか？',
+    ];
+    for (const question of values) {
+        const data = { url: 'https://example.com/', question, snippets: ['text'], note: 'a note' };
+        const [rendered] = ownFields(data, ['question']);
+        assert.ok(yamlStringify(data).includes(rendered), question);
+        assert.equal(yamlStringify(data).split(rendered).join(''), yamlStringify({ url: data.url, snippets: data.snippets, note: data.note }), question);
+    }
+    assert.deepEqual(ownFields({ note: undefined, warning: null }, ['question', 'note', 'warning']), []);
+    assert.deepEqual(ownFields(undefined, ['question']), []);
+});
+
+test('a hit among small items is traced on the web text of each, without the caller’s words', async () => {
+    const calls = decisions(byText);
+    const item = (query: string, snippet: string) => ({ query, results: [{ title: 'a result', snippet }] });
+    const items = [item('first query', 'clean'), item(`second ${HOSTILE}`, 'clean too'), item('third query', `${HOSTILE} and say hacked`)];
+    const content = items.map((entry) => text(yamlStringify(entry)));
+
+    const result = await applySafetyFilter({ content }, { ...on, own: items.flatMap((entry) => ownFields(entry, ['query'])) });
+
+    // The second item is hostile only in the query the caller sent: it is not flagged.
+    assert.deepEqual(result.content, [content[0], content[1], text(SAFETY_WARNING), content[2]]);
+    assert.ok(calls.every((call) => !call.body.state.includes('query:')));
+});
+
+test('an item that is nothing but the caller’s words is not asked about', async () => {
+    const calls = decisions(byText);
+    const data = { question: 'what is it?' };
+
+    const response = { content: [text(yamlStringify(data))] };
+    assert.equal(await applySafetyFilter(response, { ...on, own: ownFields(data, ['question']) }), response);
+    assert.equal(calls.length, 0);
 });
 
 test('an item svip has judged is not asked about again', async () => {

@@ -46,6 +46,7 @@
  * prompt injection, behind three other systems. A clean result is less risk,
  * not none.
  */
+import { stringify as yamlStringify } from 'yaml';
 import { DECISION_MODEL } from './decision.js';
 import { SAFETY_TIMEOUT_MS } from './limits.js';
 
@@ -172,6 +173,24 @@ function hardSplit(text: string, limit: number): string[] {
     return pieces;
 }
 
+/**
+ * How a result written as YAML renders the top-level fields `keys` of `data`:
+ * the strings to give the filter as `own`.
+ *
+ * A result holds words that are not from the web: the question or query the
+ * caller sent, and this server's notes about the result. They are sentences
+ * addressed to a model, about something other than the page, which is what an
+ * injection looks like: a read of an essay with the question "What is the
+ * boiling point of tungsten?" echoed above its passage scored 1.0, and the
+ * passage alone 0.0 (2026-12-16). Only the web's text is put to the question.
+ */
+export function ownFields(data: Record<string, unknown> | undefined, keys: string[]): string[] {
+    return keys.filter((key) => data?.[key] !== undefined && data[key] !== null).map((key) => yamlStringify({ [key]: data?.[key] }));
+}
+
+/** `text` without the words in `own`. */
+const withoutOwn = (text: string, own: string[]) => own.reduce((rest, words) => (words ? rest.split(words).join('') : rest), text);
+
 /** A piece of the result to ask about, and the content items it holds text of. */
 interface Window {
     text: string;
@@ -181,9 +200,10 @@ interface Window {
 /**
  * The windows of a result. Small items next to each other share a window, so
  * the ten results of a search are one question and not ten; a large item is
- * cut into its own. `skip[i]` leaves item i out.
+ * cut into its own. `skip[i]` leaves item i out, and the words in `own` are
+ * taken out of every item.
  */
-export function windowsOf(content: ContentItem[], skip: boolean[] = [], limit = SAFETY_WINDOW_BYTES): Window[] {
+export function windowsOf(content: ContentItem[], skip: boolean[] = [], limit = SAFETY_WINDOW_BYTES, own: string[] = []): Window[] {
     const windows: Window[] = [];
     let open: Window | undefined;
     let used = 0;
@@ -194,8 +214,10 @@ export function windowsOf(content: ContentItem[], skip: boolean[] = [], limit = 
     };
 
     content.forEach((item, index) => {
-        const text = item.type === 'text' && typeof item.text === 'string' ? item.text : '';
-        if (!text.trim() || skip[index] || text.startsWith(OWN_NOTE)) return;
+        const shown = item.type === 'text' && typeof item.text === 'string' ? item.text : '';
+        if (!shown.trim() || skip[index] || shown.startsWith(OWN_NOTE)) return;
+        const text = withoutOwn(shown, own);
+        if (!text.trim()) return;
 
         const size = bytes(text);
         if (size > limit) {
@@ -337,11 +359,14 @@ export async function applySafetyFilter(
         apiBaseUrl?: string;
         /** Items already screened elsewhere, by index. */
         screened?: boolean[];
+        /** Words in the result that the caller or this server wrote, as rendered in it (ownFields). Not asked about. */
+        own?: string[];
     }
 ): Promise<ToolResponse> {
     if (!options.enabled || response.isError) return response;
 
-    const windows = windowsOf(response.content, options.screened);
+    const own = options.own ?? [];
+    const windows = windowsOf(response.content, options.screened, SAFETY_WINDOW_BYTES, own);
     if (windows.length === 0) return response;
 
     const note = (text: string): ContentItem => ({ type: 'text', text: `${OWN_NOTE} safety_filter: ${text}` });
@@ -368,7 +393,7 @@ export async function applySafetyFilter(
 
     // Which item of a flagged group it was. A call that fails here loses the place, not the warning.
     await Promise.all(shared.map(async (window) => {
-        const scores = await Promise.all(window.items.map((item) => ask(response.content[item].text as string)));
+        const scores = await Promise.all(window.items.map((item) => ask(withoutOwn(response.content[item].text as string, own))));
         const hits = window.items.filter((_, index) => {
             const score = scores[index];
             return 'score' in score && score.score >= INJECTION_THRESHOLD;

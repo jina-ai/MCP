@@ -7,7 +7,7 @@ import { decide, listedQuestions, namedOptions, type DecideArgs } from "../utils
 import { searchImages, type SearchImageArgs } from "../utils/image-search.js";
 import { lazyGreedySelection, lazyGreedySelectionWithSaturation } from "../utils/submodular-optimization.js";
 import { applyTokenGuardrail } from "../utils/token-guardrail.js";
-import { applySafetyFilter } from "../utils/safety.js";
+import { applySafetyFilter, ownFields } from "../utils/safety.js";
 import {
 	EMBEDDINGS_TIMEOUT_MS,
 	EXTRACT_PDF_TIMEOUT_MS,
@@ -81,14 +81,19 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	const isToolEnabled = (toolName: string) => enabledTools === null || enabledTools.has(toolName);
 	// The last step of every tool that returns web text: with ?safety_filter=on,
 	// what is about to be sent is screened for prompt injection (utils/safety.ts).
-	// `screened[i]` marks a content item svip has already judged.
-	const screen = <T extends { content: Array<{ type: string; text?: string }>; isError?: boolean }>(response: T, screened?: boolean[]) => {
+	// The fields of a read result written by the caller (`question`) or by this server.
+	const READ_OWN_FIELDS = ['question', 'note', 'warning'];
+
+	// `screened[i]` marks a content item svip has already judged; `own` are the
+	// caller's and this server's words in the result, which are not web text.
+	const screen = <T extends { content: Array<{ type: string; text?: string }>; isError?: boolean }>(response: T, screened?: boolean[], own?: string[]) => {
 		const props = getProps();
 		return applySafetyFilter(response, {
 			enabled: Boolean(props.safetyFilter),
 			bearerToken: props.bearerToken,
 			apiBaseUrl: props.apiBaseUrl,
 			screened,
+			own,
 		}) as Promise<T>;
 	};
 
@@ -111,7 +116,9 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 		const results = await executeParallelSearches([...new Set(query)].map(toArgs), search, { timeout: PARALLEL_SEARCH_TIMEOUT_MS });
 		const content = formatParallelSearchResultsToContentItems(results);
 		// A query that failed is this server's own sentence, not web text.
-		return results.every((result) => 'error' in result) ? { content, isError: true } : screen({ content }, results.map((result) => 'error' in result));
+		return results.every((result) => 'error' in result)
+			? { content, isError: true }
+			: screen({ content }, results.map((result) => 'error' in result), results.flatMap((result) => ('error' in result ? [] : ownFields({ query: result.query }, ['query']))));
 	};
 
 
@@ -325,7 +332,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 								type: "text" as const,
 								text: yamlStringify(result.structuredData),
 							}],
-						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), [result.screened === true]);
+						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), [result.screened === true], ownFields(result.structuredData, READ_OWN_FIELDS));
 					}
 
 					// Handle multiple URLs with parallel reading
@@ -367,7 +374,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						// flags still line up with the items that are left.
 						return screen(await applyTokenGuardrail({
 							content: contentItems,
-						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), screened);
+						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), screened, results.flatMap((result) => ('success' in result && result.success ? ownFields(result.structuredData, READ_OWN_FIELDS) : [])));
 					}
 
 					return createErrorResponse("Invalid URL format");
