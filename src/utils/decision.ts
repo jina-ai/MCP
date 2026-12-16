@@ -46,10 +46,14 @@ export interface DecisionQuestion {
     criteria?: Record<string, string> | string[];
 }
 
+/** A question in the list the tool is given: `id` is where its answer comes back. */
+export type ListedQuestion = DecisionQuestion & { id: string };
+
 export interface DecideArgs {
     /** Text. Structured data goes in as JSON, which is how the API reads an object or a list too. */
     state: string;
-    questions: Record<string, DecisionQuestion>;
+    /** The list the tool's schema states, or the object keyed by id that the API takes. */
+    questions: ListedQuestion[] | Record<string, DecisionQuestion>;
 }
 
 /** A question as the API takes it: an option with nothing said about it is null. */
@@ -71,9 +75,71 @@ const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text 
 
 const hasText = (text: unknown): text is string => typeof text === 'string' && text.trim().length > 0;
 
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The questions as the list the schema states, whichever way they were written.
+ *
+ * The API takes them as an object keyed by id, and the tool listed them that
+ * way at first. A small model does not hold that shape: gemma-4-12b had its
+ * first call refused in 30 of 68 tasks (`state` put inside `questions`, a
+ * question written as a string, its fields laid flat beside it), whatever the
+ * descriptions said. Listed as an array of {id, ...}, on the same tasks, it
+ * had 2 of 20 refused, both for a scale written with labels, which is read
+ * now (namedOptions). Claude Haiku and Sonnet and qwen3.6-35b wrote the array
+ * as readily as the object.
+ *
+ * The object is still taken, each key becoming an id. A question with no id is
+ * given its place in the list, and an id that is a number is read as its text.
+ */
+export function listedQuestions(questions: unknown): unknown {
+    if (isObject(questions)) {
+        return Object.entries(questions).map(([id, question]) => (isObject(question) ? { ...question, id } : question));
+    }
+    if (!Array.isArray(questions)) return questions;
+    return questions.map((question, index) => {
+        if (!isObject(question)) return question;
+        const { id } = question;
+        return { ...question, id: typeof id === 'number' ? String(id) : id ?? `q${index + 1}` };
+    });
+}
+
+/**
+ * One option or level as it was written in a list, as [name, description]:
+ * {name, description}, {name: description} or [name, description].
+ */
+function labelled(item: unknown): [string, string] | undefined {
+    if (Array.isArray(item)) {
+        const [name, description] = item;
+        const pair = item.length === 2 && (typeof name === 'string' || typeof name === 'number') && typeof description === 'string';
+        return pair ? [String(name), description] : undefined;
+    }
+    if (!isObject(item)) return undefined;
+    if (typeof item.name === 'string') return [item.name, typeof item.description === 'string' ? item.description : ''];
+    const entries = Object.entries(item);
+    return entries.length === 1 && typeof entries[0][1] === 'string' ? [entries[0][0], entries[0][1]] : undefined;
+}
+
+/**
+ * Options or levels written as a list of labelled items, made the
+ * {name: description} object they stand for. Anything else is left as it is.
+ *
+ * A small model writes them this way: gemma-4-12b gave a choice a list of
+ * {name, description} in 11 of 39 calls where the description said
+ * "{name: description}", and gave a score its levels as [label, text] pairs
+ * or one-key objects. The schema refused each with a page of validation
+ * errors. An item with no description gets an empty one, which is sent as none.
+ */
+export function namedOptions(criteria: unknown): unknown {
+    if (!Array.isArray(criteria) || criteria.length === 0) return criteria;
+    const named = criteria.map(labelled);
+    return named.every((item) => item !== undefined) ? Object.fromEntries(named as Array<[string, string]>) : criteria;
+}
+
 /** The options of a choice, or what is wrong with them. */
 function choiceOptions(criteria: DecisionQuestion['criteria']): Record<string, string | null> | string {
-    const how = 'give its options in `criteria`, as {name: description} or a list of names';
+    // Said by example: "{name: description}" was read as an object with those two keys.
+    const how = 'give its options in `criteria`, as an object such as {"billing": "charges and refunds", "other": "none of these"} or as a list of names';
     if (criteria === undefined) return `a choice needs options: ${how}`;
 
     // A list is names alone. In an object, an empty description is none.
@@ -94,34 +160,55 @@ function choiceOptions(criteria: DecisionQuestion['criteria']): Record<string, s
 /**
  * The levels of a score, or what is wrong with them. A level may be left
  * empty: a scale with only its ends described is a scale, and the API takes it.
+ *
+ * Levels that came with labels, as an object or as a list read as one
+ * (namedOptions), are sent as "label: text", in the order they were given.
  */
 function scoreLevels(criteria: DecisionQuestion['criteria']): string[] | string {
     const how = `give its levels in \`criteria\` as a list of ${MIN_SCORE_LEVELS} to ${MAX_SCORE_LEVELS} descriptions, lowest first`;
-    if (!Array.isArray(criteria)) return `a score needs a scale: ${how}`;
-    if (criteria.length < MIN_SCORE_LEVELS || criteria.length > MAX_SCORE_LEVELS) {
-        return `a score takes ${MIN_SCORE_LEVELS} to ${MAX_SCORE_LEVELS} levels, and this one has ${criteria.length}`;
+    if (criteria === undefined) return `a score needs a scale: ${how}`;
+
+    const levels = Array.isArray(criteria)
+        ? criteria
+        : Object.entries(criteria).map(([label, text]) => (hasText(text) ? `${label}: ${text}` : label));
+    if (levels.length < MIN_SCORE_LEVELS || levels.length > MAX_SCORE_LEVELS) {
+        return `a score takes ${MIN_SCORE_LEVELS} to ${MAX_SCORE_LEVELS} levels, and this one has ${levels.length}`;
     }
-    return criteria;
+    return levels;
 }
+
+/** The keys a noul's sides go by. The API reads "true" and "false" alone. */
+const NOUL_SIDES = new Map([['true', 'true'], ['yes', 'true'], ['false', 'false'], ['no', 'false']]);
+
+const noulSide = (key: string): string | undefined => NOUL_SIDES.get(key.trim().toLowerCase());
 
 /**
  * What yes and no mean in a noul, when the caller said, or what is wrong with it.
  *
- * Any other key is refused here because the API does not refuse it: it answers
- * 200 and leaves the description out of what the model reads ({"yes": ...,
- * "no": ...} was billed 4 tokens fewer than the same under "true" and "false"),
- * so the caller would get an answer to a question it did not quite ask.
+ * "yes" and "no" are read as "true" and "false": qwen3.6-35b wrote them that
+ * way in 3 of the 22 nouls it described, and the API would not have refused it.
+ * It answers 200 to any key and leaves the description out of what the model
+ * reads ({"yes": ..., "no": ...} was billed 4 tokens fewer than the same under
+ * "true" and "false"), so the caller gets an answer to a question it did not
+ * quite ask. For the same reason any other key is refused here. A list of the
+ * bare answers, ["yes", "no"], says nothing about them and is left out.
  */
 function noulMeanings(criteria: DecisionQuestion['criteria']): Record<string, string> | undefined | string {
     if (criteria === undefined) return undefined;
 
     const how = 'its `criteria` may only say what "true" and "false" mean';
-    if (Array.isArray(criteria)) return `a noul is a yes or no: ${how}, as {"true": ..., "false": ...}`;
+    if (Array.isArray(criteria)) {
+        if (criteria.every((answer) => noulSide(answer) !== undefined)) return undefined;
+        return `a noul is a yes or no: ${how}, as {"true": ..., "false": ...}`;
+    }
 
-    const other = Object.keys(criteria).filter((key) => key !== 'true' && key !== 'false');
+    const other = Object.keys(criteria).filter((key) => noulSide(key) === undefined);
     if (other.length > 0) return `a noul is a yes or no: ${how}, and this one has ${other.map((key) => `"${key}"`).join(', ')}, which would be ignored`;
 
-    const meanings = Object.fromEntries(Object.entries(criteria).filter(([, meaning]) => hasText(meaning)));
+    const meanings: Record<string, string> = {};
+    for (const [key, meaning] of Object.entries(criteria)) {
+        if (hasText(meaning)) meanings[noulSide(key) as string] = meaning;
+    }
     return Object.keys(meanings).length > 0 ? meanings : undefined;
 }
 
@@ -133,15 +220,27 @@ function noulMeanings(criteria: DecisionQuestion['criteria']): Record<string, st
  * not caught here is passed on with its reason (handleApiError).
  */
 export function buildDecisionRequest(args: DecideArgs): DecisionRequest | { error: string } {
-    const ids = Object.keys(args.questions);
-    if (ids.length === 0) return { error: 'No question was asked: `questions` needs at least one.' };
+    const asked: Array<[string, DecisionQuestion]> = Array.isArray(args.questions)
+        ? args.questions.map((question) => [question.id, question])
+        : Object.entries(args.questions);
+    if (asked.length === 0) return { error: 'No question was asked: `questions` needs at least one.' };
 
     const questions: Record<string, ApiQuestion> = {};
     const problems: string[] = [];
+    const seen = new Set<string>();
 
-    for (const id of ids) {
-        const { type, instructions, criteria } = args.questions[id];
-        const asked = hasText(instructions) ? { instructions } : {};
+    for (const [id, { type, instructions, criteria }] of asked) {
+        // The answers come back under the ids, so two questions cannot share one.
+        if (!hasText(id)) {
+            problems.push('A question has an empty `id`: give each a name for its answer to come back under.');
+            continue;
+        }
+        if (seen.has(id)) {
+            problems.push(`Two questions have the id "${id}": give each its own.`);
+            continue;
+        }
+        seen.add(id);
+        const question = hasText(instructions) ? { instructions } : {};
         const checked = type === 'choice' ? choiceOptions(criteria)
             : type === 'score' ? scoreLevels(criteria)
             : noulMeanings(criteria);
@@ -151,7 +250,7 @@ export function buildDecisionRequest(args: DecideArgs): DecisionRequest | { erro
         } else if (type === 'noul' && !hasText(instructions) && checked === undefined) {
             problems.push(`Question "${id}": a noul needs \`instructions\`, the yes or no question itself.`);
         } else {
-            questions[id] = { type, ...asked, ...(checked !== undefined && { criteria: checked }) };
+            questions[id] = { type, ...question, ...(checked !== undefined && { criteria: checked }) };
         }
     }
 

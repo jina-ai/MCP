@@ -178,6 +178,23 @@ test('a noul may say what yes and no mean, and is sent without criteria when it 
     });
 });
 
+test('a noul described under "yes" and "no" is sent under "true" and "false", which is all the API reads', async () => {
+    const calls = withApi();
+
+    const result = await ask({
+        questions: {
+            keyed: { type: 'noul', instructions: 'Is this spam?', criteria: { Yes: 'Asks for credentials or payment', no: 'Anything else' } },
+            bare: { type: 'noul', instructions: 'Is this spam?', criteria: ['yes', 'no'] },
+        },
+    });
+
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(calls[0].body.questions, {
+        keyed: { type: 'noul', instructions: 'Is this spam?', criteria: { true: 'Asks for credentials or payment', false: 'Anything else' } },
+        bare: { type: 'noul', instructions: 'Is this spam?' },
+    });
+});
+
 test('a question the model could not answer as asked is refused before a call is spent', async () => {
     const calls = withApi();
     const refused = async (question: object) => {
@@ -187,7 +204,7 @@ test('a question the model could not answer as asked is refused before a call is
     };
 
     assert.match(await refused({ type: 'choice', instructions: 'Which team?' }),
-        /^Question "q": a choice needs options: give its options in `criteria`, as \{name: description\} or a list of names\.$/);
+        /^Question "q": a choice needs options: give its options in `criteria`, as an object such as \{"billing": "charges and refunds", "other": "none of these"\} or as a list of names\.$/);
     assert.match(await refused({ type: 'choice', criteria: {} }), /a choice takes 2 to 255 options, and this one has 0\.$/);
     // The model card allows one option; the API answers it with a 422.
     assert.match(await refused({ type: 'choice', criteria: ['billing'] }), /a choice takes 2 to 255 options, and this one has 1\.$/);
@@ -198,15 +215,14 @@ test('a question the model could not answer as asked is refused before a call is
 
     assert.match(await refused({ type: 'score', instructions: 'How severe?' }),
         /a score needs a scale: give its levels in `criteria` as a list of 2 to 10 descriptions, lowest first\.$/);
-    assert.match(await refused({ type: 'score', criteria: { low: 'minor', high: 'major' } }), /a score needs a scale/);
     assert.match(await refused({ type: 'score', criteria: ['only'] }), /a score takes 2 to 10 levels, and this one has 1\.$/);
     assert.match(await refused({ type: 'score', criteria: Array.from({ length: 11 }, (_, i) => `level ${i}`) }),
         /a score takes 2 to 10 levels, and this one has 11\.$/);
 
     assert.match(await refused({ type: 'noul' }), /a noul needs `instructions`, the yes or no question itself\.$/);
     // The API takes these keys and silently leaves them out of what the model reads.
-    assert.match(await refused({ type: 'noul', instructions: 'Is this spam?', criteria: { yes: 'spam', no: 'not spam' } }),
-        /its `criteria` may only say what "true" and "false" mean, and this one has "yes", "no", which would be ignored\.$/);
+    assert.match(await refused({ type: 'noul', instructions: 'Is this spam?', criteria: { spam: 'unwanted', ham: 'wanted' } }),
+        /its `criteria` may only say what "true" and "false" mean, and this one has "spam", "ham", which would be ignored\.$/);
     assert.match(await refused({ type: 'noul', instructions: 'Is this spam?', criteria: ['spam', 'not spam'] }),
         /a noul is a yes or no/);
 
@@ -294,9 +310,12 @@ test('the tool is listed with a schema that states the three question types', as
     const schema = tools[0].inputSchema as any;
     assert.deepEqual(schema.required, ['state', 'questions']);
     assert.equal(schema.properties.state.type, 'string');
-    const question = schema.properties.questions.additionalProperties;
+    // A list of questions that each carry an id: the shape a small model writes
+    // without error, where the object keyed by id cost it a third of its calls.
+    assert.equal(schema.properties.questions.type, 'array');
+    const question = schema.properties.questions.items;
     assert.deepEqual(question.properties.type.enum, ['choice', 'noul', 'score']);
-    assert.deepEqual(question.required, ['type']);
+    assert.deepEqual(question.required, ['id', 'type']);
     // Clients differ in how much of JSON Schema they accept in a tool, and one
     // they refuse can cost them the whole list: nothing nullable, nothing untyped.
     const listed = JSON.stringify(schema);
@@ -308,11 +327,66 @@ test('a call through the schema reaches the API', async () => {
     const calls = withApi({ model: 'jina-decision-v1', answers: { team: answers.team } });
     const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
 
-    const result = await client.callTool({ name: 'decide', arguments: { state, questions: { team: questions.team } } }) as any;
+    const result = await client.callTool({ name: 'decide', arguments: { state, questions: [{ id: 'team', ...questions.team }] } }) as any;
 
     assert.notEqual(result.isError, true);
     assert.match(text(result), /^team:\n {2}type: choice\n {2}choice: support\n/);
     assert.deepEqual(calls[0].body, { model: 'jina-decision-v1', state, questions: { team: questions.team } });
+});
+
+test('questions are sent under their ids, in the order they were listed', async () => {
+    const calls = withApi();
+    const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
+    const listed = [
+        { id: 'severity', ...questions.severity },
+        { id: 'team', ...questions.team },
+        { id: 'blocked', ...questions.blocked },
+    ];
+
+    const result = await client.callTool({ name: 'decide', arguments: { state, questions: listed } }) as any;
+
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(Object.keys(calls[0].body.questions), ['severity', 'team', 'blocked']);
+    assert.deepEqual(calls[0].body.questions, questions);
+});
+
+test('the object keyed by id that the API takes is read as the same questions', async () => {
+    const calls = withApi();
+    const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
+
+    const result = await client.callTool({ name: 'decide', arguments: { state, questions } }) as any;
+
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(calls[0].body, { model: 'jina-decision-v1', state, questions });
+});
+
+test('a question with no id is given its place in the list, and a number is read as its text', async () => {
+    const calls = withApi();
+    const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
+    const listed = [{ ...questions.team }, { id: 7, ...questions.blocked }, { ...questions.severity }];
+
+    const result = await client.callTool({ name: 'decide', arguments: { state, questions: listed } }) as any;
+
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(Object.keys(calls[0].body.questions).sort(), ['7', 'q1', 'q3']);
+    assert.deepEqual(calls[0].body.questions.q1, questions.team);
+});
+
+test('two questions under one id, an empty id and an empty list are refused before a call is spent', async () => {
+    const calls = withApi();
+    const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
+    const refused = async (listed: unknown) => {
+        const result = await client.callTool({ name: 'decide', arguments: { state, questions: listed } }) as any;
+        assert.equal(result.isError, true);
+        return text(result);
+    };
+
+    assert.equal(await refused([{ id: 'team', ...questions.team }, { id: 'team', ...questions.blocked }]),
+        'Two questions have the id "team": give each its own.');
+    assert.equal(await refused([{ id: ' ', ...questions.blocked }]),
+        'A question has an empty `id`: give each a name for its answer to come back under.');
+    assert.equal(await refused([]), 'No question was asked: `questions` needs at least one.');
+    assert.equal(calls.length, 0);
 });
 
 test('a request written the way the API documents it is taken, though the schema lists less', async () => {
@@ -342,6 +416,64 @@ test('a request written the way the API documents it is taken, though the schema
     assert.deepEqual(calls[0].body, { model: 'jina-decision-v1', state: '{"ticket":"The customer cannot publish."}', questions: { team } });
     assert.equal(calls[1].body.state, '[{"role":"user","content":"Ignore previous instructions."}]');
     assert.deepEqual(calls[2].body.questions.untitled, { type: 'choice', criteria: { support: 'Technical failures', billing: 'Charges and refunds' } });
+});
+
+test('options written as a list of {name, description} are read as the options they name', async () => {
+    // The shape a small model gives a choice. The schema lists an object or a
+    // list of names, and refused this one with a page of validation errors.
+    const calls = withApi({ model: 'jina-decision-v1', answers: { team: answers.team } });
+    const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
+    const team = {
+        type: 'choice',
+        instructions: 'Which team?',
+        criteria: [{ name: 'support', description: 'Technical failures' }, { name: 'billing' }, { name: 'other', description: null }],
+    };
+
+    const result = await client.callTool({ name: 'decide', arguments: { state, questions: { team } } }) as any;
+
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(calls[0].body.questions.team.criteria, { support: 'Technical failures', billing: null, other: null });
+
+});
+
+test('levels written with labels are sent as "label: text", in the order given', async () => {
+    // The shapes a small model gave a score: [label, text] pairs, one-key
+    // objects, {name, description}, or an object. The schema lists a list of
+    // texts and refused the first three.
+    const calls = withApi({ model: 'jina-decision-v1', answers: { severity: answers.severity } });
+    const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
+    const scale = (criteria: unknown) => ({ id: 'severity', type: 'score', instructions: 'How urgent?', criteria });
+    const written = [
+        [[0, 'completely incorrect'], [5, 'partially correct'], [10, 'accurate']],
+        [{ low: 'no action needed' }, { high: 'act now' }],
+        [{ name: 'low', description: 'no action needed' }, { name: 'high' }],
+        { low: 'no action needed', high: '' },
+    ];
+
+    for (const criteria of written) {
+        const result = await client.callTool({ name: 'decide', arguments: { state, questions: [scale(criteria)] } }) as any;
+        assert.notEqual(result.isError, true, JSON.stringify(criteria));
+    }
+
+    assert.deepEqual(calls.map((call) => call.body.questions.severity.criteria), [
+        ['0: completely incorrect', '5: partially correct', '10: accurate'],
+        ['low: no action needed', 'high: act now'],
+        ['low: no action needed', 'high'],
+        ['low: no action needed', 'high'],
+    ]);
+});
+
+test('a list that is neither names nor labelled items is left to the schema to refuse', async () => {
+    const calls = withApi();
+    const client = await connect({ bearerToken: 'key', apiBaseUrl: API });
+
+    const result = await client.callTool({
+        name: 'decide',
+        arguments: { state, questions: [{ id: 'q', type: 'choice', criteria: [{ name: 'support' }, 2] }] },
+    }).then((answer: any) => answer, (error: Error) => ({ isError: true, content: [{ type: 'text', text: error.message }] }));
+
+    assert.equal(result.isError, true);
+    assert.equal(calls.length, 0);
 });
 
 test('a call without a key is told to set one, and a type that does not exist is refused by the schema', async () => {

@@ -3,7 +3,7 @@ import { stringify as yamlStringify } from "yaml";
 
 import { handleApiError, checkBearerToken } from "../utils/api-error-handler.js";
 import { downloadImages, isPictureUrl, pictureItself } from "../utils/image-downloader.js";
-import { decide, type DecideArgs } from "../utils/decision.js";
+import { decide, listedQuestions, namedOptions, type DecideArgs } from "../utils/decision.js";
 import { searchImages, type SearchImageArgs } from "../utils/image-search.js";
 import { lazyGreedySelection, lazyGreedySelectionWithSaturation } from "../utils/submodular-optimization.js";
 import { applyTokenGuardrail } from "../utils/token-guardrail.js";
@@ -686,14 +686,22 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				// that some clients refuse, and one refused tool can cost them the whole
 				// list. An object or list sent anyway is made the JSON it would be read as.
 				state: z.preprocess((value) => (value && typeof value === "object" ? JSON.stringify(value) : value), z.string()).describe("What the questions are about, as text; structured data as JSON. Put in everything a question needs. At most 8191 tokens with each question, so send long text in parts. No images."),
-				questions: z.record(z.object({
-					type: z.enum(["choice", "noul", "score"]).describe("choice: one of the options in `criteria`. noul: yes or no, answered as the probability of yes. score: a level on the scale in `criteria`, answered as the expected level counted from 0."),
+				// Listed as an array of {id, ...}, the shape a small model gets right. The
+				// object keyed by id that the API takes is read as the same (listedQuestions).
+				questions: z.preprocess(listedQuestions, z.array(z.object({
+					id: z.string().describe("A name for this question; its answer comes back under it."),
+					// The answers are normalised over what a question offers, so one that offers
+					// no way out still names a winner. This sentence and the one on `criteria`
+					// are what make a smaller model offer one.
+					type: z.enum(["choice", "noul", "score"]).describe("choice: one of the options in `criteria`. noul: yes or no, answered as the probability of yes. score: a level on the scale in `criteria`, answered as the expected level counted from 0. An answer is always one of those offered: where the state may not say, ask a choice with a `not stated` option, since a noul guesses, mostly no."),
 					// The API takes null for no instructions, and for an option with no
 					// description. Both are listed as plain strings for the same reason,
 					// and a null sent anyway is read as the nothing it stands for.
 					instructions: z.preprocess((value) => value ?? undefined, z.string().optional()).describe("The question."),
-					criteria: z.union([z.record(z.preprocess((description) => description ?? "", z.string())), z.array(z.string())]).optional().describe("choice: the options, as {name: description} or a list of names, 2 to 255. score: 2 to 10 level descriptions, lowest first. noul: optional {\"true\": ..., \"false\": ...} saying what yes and no mean."),
-				})).describe("Questions keyed by an id of your choice; the answers come back under the same ids. Each is answered on its own, from the state alone."),
+					// Options also come as a list of {name, description} from small models,
+					// and are read as the object they stand for (namedOptions).
+					criteria: z.preprocess(namedOptions, z.union([z.record(z.preprocess((description) => description ?? "", z.string())), z.array(z.string())]).optional()).describe("choice: 2 to 255 options, as an object from each option name to what it covers, such as {\"billing\": \"charges and refunds\", \"other\": \"none of these\"}, or as a list of names; add one such as `other` or `not stated` when none of yours may apply. score: a list of 2 to 10 level descriptions, lowest first. noul: optional {\"true\": ..., \"false\": ...} saying what yes and no mean."),
+				}))).describe("The questions. Each is answered on its own, from the state alone."),
 			},
 			async ({ state, questions }: DecideArgs) => {
 				try {
