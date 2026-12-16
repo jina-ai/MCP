@@ -7,6 +7,7 @@ import { decide, listedQuestions, namedOptions, type DecideArgs } from "../utils
 import { searchImages, type SearchImageArgs } from "../utils/image-search.js";
 import { lazyGreedySelection, lazyGreedySelectionWithSaturation } from "../utils/submodular-optimization.js";
 import { applyTokenGuardrail } from "../utils/token-guardrail.js";
+import { applySafetyFilter } from "../utils/safety.js";
 import {
 	EMBEDDINGS_TIMEOUT_MS,
 	EXTRACT_PDF_TIMEOUT_MS,
@@ -78,6 +79,18 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	});
 	// Helper to check if a tool is enabled
 	const isToolEnabled = (toolName: string) => enabledTools === null || enabledTools.has(toolName);
+	// The last step of every tool that returns web text: with ?safety_filter=on,
+	// what is about to be sent is screened for prompt injection (utils/safety.ts).
+	// `screened[i]` marks a content item svip has already judged.
+	const screen = <T extends { content: Array<{ type: string; text?: string }>; isError?: boolean }>(response: T, screened?: boolean[]) => {
+		const props = getProps();
+		return applySafetyFilter(response, {
+			enabled: Boolean(props.safetyFilter),
+			bearerToken: props.bearerToken,
+			apiBaseUrl: props.apiBaseUrl,
+			screened,
+		}) as Promise<T>;
+	};
 
 	// The text search tools share one shape: a query or an array of up to 5, run
 	// concurrently after removing duplicates. Failures carry isError so a client
@@ -92,12 +105,13 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 			const result = await search(toArgs(typeof query === 'string' ? query : query[0]));
 			return 'error' in result
 				? createErrorResponse(`Error: ${result.error}`)
-				: { content: formatSingleSearchResultToContentItems(result) };
+				: screen({ content: formatSingleSearchResultToContentItems(result) });
 		}
 
 		const results = await executeParallelSearches([...new Set(query)].map(toArgs), search, { timeout: PARALLEL_SEARCH_TIMEOUT_MS });
 		const content = formatParallelSearchResultsToContentItems(results);
-		return results.every((result) => 'error' in result) ? { content, isError: true } : { content };
+		// A query that failed is this server's own sentence, not web text.
+		return results.every((result) => 'error' in result) ? { content, isError: true } : screen({ content }, results.map((result) => 'error' in result));
 	};
 
 
@@ -283,6 +297,9 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 			async ({ url, withAllLinks, withAllImages, question, chunk_size, topk, ocr, page }: { url: string | string[]; withAllLinks?: boolean; withAllImages?: boolean; question?: string; chunk_size?: number; topk?: number; ocr?: boolean; page?: number }) => {
 				try {
 					const props = getProps();
+					// A question read is put to the decision model when the server was set up with
+					// ?verify=on, or with ?safety_filter=on, which screens its passages that way.
+					const verify = Boolean(props.verify || props.safetyFilter);
 
 					// A question-grounded read is two steps: passages from svip and, if
 					// that yields nothing, the full page. Both have to fit, so it gets
@@ -297,23 +314,23 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						const { readUrlFromConfig } = await import("../utils/read.js");
 
 						// Use the shared utility function
-						const result = await readUrlFromConfig({ url: singleUrl, withAllLinks: withAllLinks || false, withAllImages: withAllImages || false, question, chunk_size, topk, ocr, page }, props.bearerToken, props.clientIp);
+						const result = await readUrlFromConfig({ url: singleUrl, withAllLinks: withAllLinks || false, withAllImages: withAllImages || false, question, chunk_size, topk, ocr, page, verify }, props.bearerToken, props.clientIp);
 
 						if ('error' in result) {
 							return createErrorResponse(result.error);
 						}
 
-						return applyTokenGuardrail({
+						return screen(await applyTokenGuardrail({
 							content: [{
 								type: "text" as const,
 								text: yamlStringify(result.structuredData),
 							}],
-						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens);
+						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), [result.screened === true]);
 					}
 
 					// Handle multiple URLs with parallel reading
 					if (Array.isArray(url) && url.length > 1) {
-						const urls = url.map(u => ({ url: u, withAllLinks: withAllLinks || false, withAllImages: withAllImages || false, question, chunk_size, topk, ocr, page }));
+						const urls = url.map(u => ({ url: u, withAllLinks: withAllLinks || false, withAllImages: withAllImages || false, question, chunk_size, topk, ocr, page, verify }));
 
 						const uniqueUrls = urls.filter((urlConfig, index, self) =>
 							index === self.findIndex(u => u.url === urlConfig.url)
@@ -327,6 +344,8 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 						// Format results for consistent output
 						const contentItems: Array<{ type: 'text'; text: string }> = [];
+						// Per item: svip has judged it, or it is this server's own error line.
+						const screened: boolean[] = [];
 
 						for (const result of results) {
 							if ('success' in result && result.success) {
@@ -334,17 +353,21 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 									type: "text" as const,
 									text: yamlStringify(result.structuredData),
 								});
+								screened.push(result.screened === true);
 							} else if ('error' in result) {
 								contentItems.push({
 									type: "text" as const,
 									text: `Error reading ${result.url}: ${result.error}`,
 								});
+								screened.push(true);
 							}
 						}
 
-						return applyTokenGuardrail({
+						// The guardrail cuts from the end and keeps the order, so the
+						// flags still line up with the items that are left.
+						return screen(await applyTokenGuardrail({
 							content: contentItems,
-						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens);
+						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens), screened);
 					}
 
 					return createErrorResponse("Invalid URL format");
@@ -500,7 +523,8 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						props.bearerToken,
 						isToolEnabled("capture_screenshot_url"),
 					);
-					return 'error' in answer ? createErrorResponse(answer.error) : answer;
+					// Only the rows are text from the web. With sheets, what follows them is this server's own line on how to read the sheets.
+					return 'error' in answer ? createErrorResponse(answer.error) : screen(answer, answer.content.map((_, index) => !return_url && index > 0));
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}

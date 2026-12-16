@@ -11,6 +11,8 @@ export interface RecordedCall {
     method: string;
     /** The deadline the call asked for, as passed to AbortSignal.timeout. */
     timeoutMs: number;
+    /** The `Authorization` header the call was sent with, or ''. */
+    authorization: string;
     body: any;
 }
 
@@ -49,6 +51,7 @@ export function stubFetch(handler: (call: RecordedCall) => Response | Promise<Re
             url,
             method: init?.method ?? 'GET',
             timeoutMs: lastTimeoutMs,
+            authorization: String(new Headers(init?.headers).get('authorization') ?? ''),
             body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
         };
         calls.push(call);

@@ -161,6 +161,17 @@ export default {
 		// budget explicitly with ?max_tokens= (0 disables truncation).
 		props.clientHint = request.headers.get("User-Agent") || undefined;
 
+		// ?safety_filter=on screens what the read and search tools return for
+		// prompt injection (utils/safety.ts). Set here and not by a tool argument:
+		// the model cannot know which page is hostile before it has read it.
+		const isOn = (name: string) => ["on", "true", "1"].includes((url.searchParams.get(name) || "").toLowerCase());
+		props.safetyFilter = isOn("safety_filter");
+
+		// ?verify=on has a question read checked by jina-decision-v1 after the
+		// rerank (utils/read.ts). Off by default, like the safety filter: neither
+		// changes what a caller gets until the caller asks.
+		props.verify = isOn("verify");
+
 		const maxTokensParam = url.searchParams.get("max_tokens");
 		if (maxTokensParam !== null) {
 			const parsed = Number.parseInt(maxTokensParam, 10);
@@ -281,6 +292,17 @@ export default {
 						exclude_tags: "Comma-separated tags to exclude (e.g., search,read)",
 						include_tags: "Comma-separated tags to include",
 						max_tokens: "Cap the size of read_url responses in tokens (0 disables truncation)"
+					},
+					safety_filter: {
+						description: "Screen the text that read_url and the search tools return for prompt injection with jina-decision-v1, and say so ahead of any text that tries to instruct the model. Nothing is removed.",
+						parameter: "safety_filter=on (default off). Needs a key and costs one decision call per 16 KB returned.",
+						question_reads: "A read_url with a question is screened in the call that verifies its passages, as with verify=on.",
+						example: "/v1?safety_filter=on"
+					},
+					verify: {
+						description: "Have jina-decision-v1 check the passages of a read_url with a question: the one that answers comes first, a page that does not answer is said to (answered: false), and text that tries to instruct the model gets a warning.",
+						parameter: "verify=on (default off). One decision call of about 1,000 tokens per page read with a question.",
+						example: "/v1?verify=on"
 					},
 					tags: TOOL_TAGS,
 					examples: [

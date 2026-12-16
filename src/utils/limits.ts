@@ -58,6 +58,12 @@ export const EMBEDDINGS_TIMEOUT_MS = 30000;
  * 0.3-0.4s, a choice among 255 options 0.3s.
  */
 export const DECISION_TIMEOUT_MS = 30000;
+/**
+ * One safety_filter call about 16 KB of a result. Measured 0.48s at the median
+ * and 0.85s at worst of 24. A result is held back no longer than this for it:
+ * past it the part is returned with a note that it was not screened.
+ */
+export const SAFETY_TIMEOUT_MS = 8000;
 /** svip gives one extraction 50s, and the platform in front of it cuts the request at 60s. */
 export const EXTRACT_PDF_TIMEOUT_MS = 90000;
 
@@ -77,5 +83,6 @@ export function describeLimits(): Record<string, string> {
 		deduplicate_strings: seconds(EMBEDDINGS_TIMEOUT_MS),
 		decide: seconds(DECISION_TIMEOUT_MS),
 		extract_pdf: seconds(EXTRACT_PDF_TIMEOUT_MS),
+		safety_filter: `${seconds(SAFETY_TIMEOUT_MS)} more at most, when it is on`,
 	};
 }
