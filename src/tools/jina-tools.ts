@@ -4,6 +4,7 @@ import { stringify as yamlStringify } from "yaml";
 import { handleApiError, checkBearerToken } from "../utils/api-error-handler.js";
 import { downloadImages, isPictureUrl, pictureItself } from "../utils/image-downloader.js";
 import { decide, listedQuestions, namedOptions, type DecideArgs } from "../utils/decision.js";
+import { SECURITY_PACKS, securityCheck, type SecurityPack } from "../utils/security-check.js";
 import { searchImages, type SearchImageArgs } from "../utils/image-search.js";
 import { lazyGreedySelection, lazyGreedySelectionWithSaturation } from "../utils/submodular-optimization.js";
 import { applyTokenGuardrail } from "../utils/token-guardrail.js";
@@ -775,6 +776,35 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 					}
 
 					return await decide({ state, questions }, props.bearerToken, props.apiBaseUrl);
+				} catch (error) {
+					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			},
+		);
+	}
+
+	// Security check tool - runs one pack from jina-ai/security-questions with
+	// jina-decision-v1 and labels each answer by the pack's thresholds
+	if (isToolEnabled("security_check")) {
+		server.tool(
+			"security_check",
+			"Run a named pack of closed security questions from jina-ai/security-questions with jina-decision-v1 and return thresholded labels. Covers prompt injection, tool and command guardrails, secret exfiltration, malicious skills, policy refusal, and security triage. Fetches the latest catalog with a bundled fallback. For your own questions use decide.",
+			{
+				state: z.preprocess((value) => (value && typeof value === "object" ? JSON.stringify(value) : value), z.string()).describe("What to check, as text; structured data as a JSON object or list. Questions with state_format.kind=object require an object or its JSON string."),
+				pack: z.enum(SECURITY_PACKS).describe("Pack: direct-injection or indirect-injection for untrusted text and retrieved content; tool-guardrails or command-safety for proposed actions; secret-exfiltration for hidden prompt or credential disclosure; malicious-skills for skills and MCP tools; policy-refusal for safety policy; security-triage for vulnerability and log triage."),
+				question_ids: z.array(z.string()).min(1).optional().describe("Subset of question ids from this pack; omit for all."),
+				max_chars: z.number().int().min(1).optional().describe("Optional cap on state characters; longer states are cut and flagged truncated. Omit to send the full state."),
+			},
+			async ({ state, pack, question_ids, max_chars }: { state: string; pack: SecurityPack; question_ids?: string[]; max_chars?: number }) => {
+				try {
+					const props = getProps();
+
+					const tokenError = checkBearerToken(props.bearerToken);
+					if (tokenError) {
+						return tokenError;
+					}
+
+					return await securityCheck({ state, pack, question_ids, max_chars }, props.bearerToken, props.apiBaseUrl);
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}

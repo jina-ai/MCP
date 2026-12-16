@@ -59,6 +59,12 @@ export const EMBEDDINGS_TIMEOUT_MS = 30000;
  */
 export const DECISION_TIMEOUT_MS = 30000;
 /**
+ * One catalog file for security_check from raw.githubusercontent.com. The index
+ * and pack are fetched in parallel; either failing falls back to the bundled
+ * snapshot.
+ */
+export const SECURITY_CATALOG_TIMEOUT_MS = 10000;
+/**
  * One safety_filter call about 16 KB of a result. Measured 0.48s at the median
  * and 0.85s at worst of 24. A result is held back no longer than this for it:
  * past it the part is returned with a note that it was not screened.
@@ -82,6 +88,7 @@ export function describeLimits(): Record<string, string> {
 		sort_by_relevance: seconds(RERANK_TIMEOUT_MS),
 		deduplicate_strings: seconds(EMBEDDINGS_TIMEOUT_MS),
 		decide: seconds(DECISION_TIMEOUT_MS),
+		security_check: `${seconds(SECURITY_CATALOG_TIMEOUT_MS)} for the catalog, then ${seconds(DECISION_TIMEOUT_MS)} for the decisions`,
 		extract_pdf: seconds(EXTRACT_PDF_TIMEOUT_MS),
 		safety_filter: `${seconds(SAFETY_TIMEOUT_MS)} more at most, when it is on`,
 	};
