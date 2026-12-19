@@ -4,6 +4,8 @@ import { registerJinaTools } from "./tools/jina-tools.js";
 import { stringify as yamlStringify } from "yaml";
 import packageJson from "../package.json";
 import { describeLimits } from "./utils/limits.js";
+import { FREE_API_KEY_HINT, FREE_API_KEY_URL } from "./utils/api-error-handler.js";
+import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 
 // Read from package.json rather than repeated here. The copy that used to
 // live in this file said 1.9.0 through the whole of 1.10.0, so the `/` page
@@ -26,6 +28,163 @@ const ALL_TOOLS = [
 	"search_web", "search_arxiv", "search_ssrn", "search_images", "search_jina_blog",
 	"sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf"
 ];
+const KEYLESS_TOOLS = ["primer", "read_url", "capture_screenshot_url", "guess_datetime_url", "search_jina_blog"];
+const KEYED_TOOLS = ["search_web", "search_arxiv", "search_ssrn", "search_images", "sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf"];
+
+const MCP_ENDPOINT = "https://mcp.jina.ai/v1";
+const SERVER_CARD_URL = "https://mcp.jina.ai/.well-known/mcp/server-card.json";
+const MCP_ROUTE_PATHS = new Set(["/v1", "/mcp", "/sse", "/sse/message"]);
+const PROTECTED_RESOURCE_PATHS = new Set([
+	"/.well-known/oauth-protected-resource",
+	"/.well-known/oauth-protected-resource/v1",
+	"/.well-known/oauth-protected-resource/mcp",
+	"/.well-known/oauth-protected-resource/sse",
+	"/v1/.well-known/oauth-protected-resource",
+	"/mcp/.well-known/oauth-protected-resource",
+	"/sse/.well-known/oauth-protected-resource",
+]);
+
+const CORS_HEADERS: Record<string, string> = {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, mcp-session-id, MCP-Protocol-Version",
+	"Access-Control-Expose-Headers": "mcp-session-id",
+	"Access-Control-Max-Age": "86400",
+};
+
+function normalizePath(pathname: string): string {
+	return pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+}
+
+function jsonResponse(body: unknown, status: number, method: string): Response {
+	return new Response(method === "HEAD" ? null : JSON.stringify(body, null, 2), {
+		status,
+		headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+	});
+}
+
+function yamlResponse(body: unknown, status: number, method: string): Response {
+	return new Response(method === "HEAD" ? null : yamlStringify(body), {
+		status,
+		headers: { ...CORS_HEADERS, "Content-Type": "text/yaml" },
+	});
+}
+
+// Unknown future protocol dates (e.g. a client built against a later MCP
+// revision) are treated as the latest version this server implements. Without
+// this, the transport rejects them with HTTP 400 before the server sees the
+// request. Supported versions and malformed values pass through unchanged.
+function normalizeProtocolVersionHeader(headers: Headers): void {
+	const version = headers.get("MCP-Protocol-Version");
+	if (!version || SUPPORTED_PROTOCOL_VERSIONS.includes(version)) return;
+	if (/^\d{4}-\d{2}-\d{2}$/.test(version) && version > LATEST_PROTOCOL_VERSION) {
+		headers.set("MCP-Protocol-Version", LATEST_PROTOCOL_VERSION);
+	}
+}
+
+function buildServerDescriptor() {
+	return {
+		name: "Jina AI Official MCP Server",
+		version: SERVER_VERSION,
+		package_name: SERVER_NAME,
+		description: "Official Model Context Protocol server for Jina AI APIs",
+		transport: "streamable-http",
+		endpoint: MCP_ENDPOINT,
+		method: "POST",
+		accept: "application/json, text/event-stream",
+		protocol_version: LATEST_PROTOCOL_VERSION,
+		supported_protocol_versions: SUPPORTED_PROTOCOL_VERSIONS,
+		tools_count: ALL_TOOLS.length,
+		tools: ALL_TOOLS,
+		server_card: SERVER_CARD_URL,
+		documentation: "https://github.com/jina-ai/MCP",
+		source_code: "https://github.com/jina-ai/MCP",
+		api_key: {
+			required: false,
+			free_key: FREE_API_KEY_URL,
+			note: FREE_API_KEY_HINT,
+			keyless_tools: KEYLESS_TOOLS,
+			keyed_tools: KEYED_TOOLS,
+		},
+		message: "POST JSON-RPC requests to https://mcp.jina.ai/v1 with Accept: application/json, text/event-stream. GET with Accept: text/event-stream opens the MCP SSE stream.",
+	};
+}
+
+function buildServerCard() {
+	return {
+		$schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+		name: "ai.jina/mcp",
+		title: "Jina AI Official MCP Server",
+		version: SERVER_VERSION,
+		description: "Web search, URL reading, paper search, and Jina rerank and decision models.",
+		websiteUrl: "https://jina.ai",
+		repository: { url: "https://github.com/jina-ai/MCP", source: "github" },
+		remotes: [
+			{
+				type: "streamable-http",
+				url: MCP_ENDPOINT,
+				headers: [
+					{
+						name: "Authorization",
+						description: `Optional Bearer API key. ${FREE_API_KEY_HINT}`,
+						isRequired: false,
+						isSecret: true,
+						value: "Bearer {token}",
+						variables: {
+							token: {
+								description: "Jina API key (free 10M tokens, no signup).",
+								isRequired: false,
+								isSecret: true,
+							},
+						},
+					},
+				],
+				supportedProtocolVersions: SUPPORTED_PROTOCOL_VERSIONS,
+			},
+		],
+		endpoints: {
+			v1: MCP_ENDPOINT,
+			mcp: "https://mcp.jina.ai/mcp",
+			sse: "https://mcp.jina.ai/sse",
+		},
+		tools: ALL_TOOLS,
+		tool_count: ALL_TOOLS.length,
+		tags: TOOL_TAGS,
+		authentication: {
+			type: "bearer",
+			required: false,
+			header: "Authorization",
+			scheme: "Bearer",
+			free_key: FREE_API_KEY_URL,
+			note: FREE_API_KEY_HINT,
+			keyless_tools: KEYLESS_TOOLS,
+			keyed_tools: KEYED_TOOLS,
+			optional_key_tools: ["read_url"],
+		},
+		parameters: {
+			include_tools: "Comma-separated tool names to include",
+			exclude_tools: "Comma-separated tool names to exclude",
+			include_tags: "Comma-separated tool tags to include",
+			exclude_tags: "Comma-separated tool tags to exclude",
+			max_tokens: "Cap read_url response tokens (0 disables truncation)",
+			safety_filter: "on screens read and search output for prompt injection",
+			verify: "on verifies passages of question reads with jina-decision-v1",
+		},
+		server_card: SERVER_CARD_URL,
+		documentation: "https://github.com/jina-ai/MCP",
+		protocol_version: LATEST_PROTOCOL_VERSION,
+	};
+}
+
+function buildProtectedResourceMetadata() {
+	return {
+		resource: MCP_ENDPOINT,
+		authorization_servers: [],
+		bearer_methods_supported: ["header"],
+		resource_name: "Jina AI Official MCP Server",
+		resource_documentation: "https://github.com/jina-ai/MCP",
+	};
+}
 // Parse tool filter from query parameters
 function parseToolFilter(url: URL): Set<string> | null {
 	const includeTools = url.searchParams.get("include_tools");
@@ -240,16 +399,63 @@ export default {
 		// Add context to props
 		props.context = context;
 
-		// Handle MCP endpoints using createMcpHandler (stateless, no Durable Objects)
-		// /v1 is the primary endpoint, /sse is kept for backward compatibility
-		if (url.pathname === "/v1" || url.pathname === "/sse" || url.pathname === "/sse/message") {
+		const method = request.method;
+		const pathname = normalizePath(url.pathname);
+
+		// CORS preflight, answered before any server is built.
+		if (method === "OPTIONS") {
+			return new Response(null, { status: 200, headers: CORS_HEADERS });
+		}
+
+		// Handle MCP endpoints using createMcpHandler (stateless, no Durable Objects).
+		// /v1 is primary; /mcp, /sse and /sse/message are aliases. POST / with a
+		// JSON body is also treated as a JSON-RPC request to /v1.
+		const isJsonPost = method === "POST" && (request.headers.get("Content-Type") || "").toLowerCase().includes("application/json");
+		if (MCP_ROUTE_PATHS.has(pathname) || (pathname === "/" && isJsonPost)) {
+			// HEAD on an MCP route reports the endpoint exists without opening a
+			// session or building the tool server.
+			if (method === "HEAD") {
+				return new Response(null, {
+					status: 200,
+					headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+				});
+			}
+
+			const accept = (request.headers.get("Accept") || "").toLowerCase();
+			// GET without text/event-stream is a health or discovery probe, not an
+			// SSE stream request. Answer it with the server descriptor.
+			if (method === "GET" && !accept.includes("text/event-stream")) {
+				return jsonResponse(buildServerDescriptor(), 200, method);
+			}
+
+			const headers = new Headers(request.headers);
+			// The SDK requires both media types on POST. Clients that omit Accept,
+			// send */*, or send only application/json still get a normal response.
+			if (method === "POST" && (!accept.includes("application/json") || !accept.includes("text/event-stream"))) {
+				headers.set("Accept", "application/json, text/event-stream");
+			}
+			normalizeProtocolVersionHeader(headers);
+
+			const handlerUrl = new URL(url.toString());
+			handlerUrl.pathname = "/v1";
+			const init: RequestInit & { duplex?: "half" } = {
+				method,
+				headers,
+				redirect: request.redirect,
+				signal: request.signal,
+			};
+			if (method !== "GET" && method !== "HEAD") {
+				init.body = request.body;
+				if (request.body !== null) init.duplex = "half";
+			}
+			const handlerRequest = new Request(handlerUrl.toString(), init);
+
 			// Create server with request-scoped props (fresh per request to avoid race
 			// conditions). Built here rather than for every path: `/` and unknown
 			// paths used to register all tools only to discard them.
 			const server = createServer(enabledTools, props);
-			const route = url.pathname === "/v1" ? "/v1" : "/sse";
 			const handler = createMcpHandler(server, {
-				route,
+				route: "/v1",
 				corsOptions: {
 					origin: "*",
 					methods: "GET, POST, DELETE, OPTIONS",
@@ -258,11 +464,34 @@ export default {
 				}
 			});
 
-			return handler(request, env, ctx);
+			return handler(handlerRequest, env, ctx);
+		}
+
+		// Discovery documents
+		if (pathname === "/.well-known/mcp/server-card.json" || pathname === "/.well-known/mcp.json") {
+			return jsonResponse(buildServerCard(), 200, method);
+		}
+		if (PROTECTED_RESOURCE_PATHS.has(pathname)) {
+			// Jina MCP uses API keys, not OAuth. Naming no authorization server
+			// tells clients (including Codex's rmcp discovery) that OAuth is not
+			// supported. OAuth/OIDC metadata endpoints stay 404 below so clients
+			// do not attempt dynamic client registration.
+			return jsonResponse(buildProtectedResourceMetadata(), 200, method);
+		}
+		if (
+			pathname.startsWith("/.well-known/oauth-authorization-server") ||
+			pathname.endsWith("/.well-known/oauth-authorization-server") ||
+			pathname.startsWith("/.well-known/openid-configuration") ||
+			pathname.endsWith("/.well-known/openid-configuration")
+		) {
+			return jsonResponse({
+				error: "not_found",
+				message: `OAuth 2.1 is not supported on this server. Use a Jina API key in the Authorization header. ${FREE_API_KEY_HINT}`,
+			}, 404, method);
 		}
 
 		// Handle root path with helpful information
-		if (url.pathname === "/") {
+		if (pathname === "/") {
 			const info = {
 				name: "Jina AI Official MCP Server",
 				source_code: "https://github.com/jina-ai/MCP",
@@ -270,6 +499,16 @@ export default {
 				version: SERVER_VERSION,
 				package_name: SERVER_NAME,
 				usage: `
+Claude Code:
+claude mcp add -s user --transport http jina https://mcp.jina.ai/v1 \\
+  --header "Authorization: Bearer \${JINA_API_KEY}"
+
+OpenAI Codex (~/.codex/config.toml):
+[mcp_servers.jina-mcp-server]
+command = "npx"
+args = ["-y", "mcp-remote", "https://mcp.jina.ai/v1", "--header", "Authorization: Bearer \${JINA_API_KEY}"]
+
+JSON:
 {
 	"mcpServers": {
 	"jina-mcp-server": {
@@ -281,11 +520,15 @@ export default {
 	}
 }
 `,
-				get_api_key: "https://jina.ai/api-dashboard/",
+				get_api_key: FREE_API_KEY_URL,
+				api_key_note: FREE_API_KEY_HINT,
 				endpoints: {
 					v1: "/v1 - Primary endpoint",
-					sse: "/sse - Alias for /v1 (backward compatibility)"
+					mcp: "/mcp - Alias for /v1",
+					sse: "/sse - Alias for /v1 (backward compatibility)",
+					server_card: "/.well-known/mcp/server-card.json - MCP server card"
 				},
+				tools_count: ALL_TOOLS.length,
 				tool_filtering: {
 					description: "Reduce token usage by filtering tools via query parameters",
 					parameters: {
@@ -346,21 +589,15 @@ export default {
 				]
 			};
 
-			return new Response(yamlStringify(info), {
-				headers: { "Content-Type": "text/yaml" },
-				status: 200
-			});
+			return yamlResponse(info, 200, method);
 		}
 
 		// Return helpful 404 for unknown paths
-		return new Response(yamlStringify({
+		return yamlResponse({
 			error: "Endpoint not found",
 			message: `Path '${url.pathname}' is not available`,
-			available_endpoints: ["/", "/v1", "/sse"],
+			available_endpoints: ["/", "/v1", "/mcp", "/sse", "/.well-known/mcp/server-card.json"],
 			suggestion: "Use /v1 for MCP client connections"
-		}), {
-			headers: { "Content-Type": "text/yaml" },
-			status: 404
-		});
+		}, 404, method);
 	},
 };

@@ -1,4 +1,5 @@
 import { withDeadline } from "./timeout.js";
+import { FREE_API_KEY_URL } from "./api-error-handler.js";
 import { MAX_READ_BODY_BYTES, MAX_READ_CHARS, PASSAGE_BUDGET_MS, PASSAGE_REQUEST_TIMEOUT_MS, READ_REQUEST_TIMEOUT_MS } from "./limits.js";
 
 /** Passage size for question-grounded reads, in words. Counted in words in every script. */
@@ -517,7 +518,7 @@ export async function readUrlFromConfig(
             structuredData.snippet_source = 'full_content';
             structuredData.note = useSvip
                 ? fullContentNote(unrankedReason)
-                : 'Question-grounded extraction requires a Jina API key; returning full content.';
+                : `Question-grounded extraction requires a Jina API key; returning full content. Get a free 10M-token key with no signup at ${FREE_API_KEY_URL}.`;
         }
 
         structuredData.content = content;

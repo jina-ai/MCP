@@ -39,7 +39,10 @@ async function readErrorDetail(response: Response): Promise<{ text: string; from
 	}
 }
 
-const AUTH_FAILED_MESSAGE = "Authentication failed. Please set your API key in the Jina AI MCP settings. You can get a free API key by visiting https://jina.ai and signing up for an account.";
+export const FREE_API_KEY_URL = "https://jina.ai/?sui=apikey";
+export const FREE_API_KEY_HINT = `Get a free 10M-token API key with no signup at ${FREE_API_KEY_URL}.`;
+
+const AUTH_FAILED_MESSAGE = `Authentication failed. Please set your API key in the Jina AI MCP settings. ${FREE_API_KEY_HINT}`;
 const OUT_OF_QUOTA_MESSAGE = "This key is out of quota. Please top up this key at https://jina.ai";
 const RATE_LIMITED_MESSAGE = "Rate limit exceeded. Please upgrade your API key to get higher rate limits. Visit https://jina.ai to manage your subscription and increase your usage limits.";
 const SVIP_AT_CAPACITY_MESSAGE = "The search service is temporarily at capacity. This is not a limit on your API key, so upgrading it will not help.";
@@ -152,7 +155,7 @@ export function checkBearerToken(bearerToken: string | undefined) {
 			content: [
 				{
 					type: "text" as const,
-					text: "Please set your API key in the Jina AI MCP settings. You can get a free API key by visiting https://jina.ai and signing up for an account.",
+					text: `Please set your API key in the Jina AI MCP settings. ${FREE_API_KEY_HINT}`,
 				},
 			],
 			isError: true,

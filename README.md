@@ -4,7 +4,7 @@ A remote Model Context Protocol (MCP) server for the Jina [Reader](https://jina.
 
 ## Usage
 
-The server runs at `https://mcp.jina.ai/v1`. Some tools work without an API key and others require one, as listed under [Tools](#tools). Free keys are available at [jina.ai](https://jina.ai). If a client does not expand environment variables, replace `${JINA_API_KEY}` with the key itself.
+The server runs at `https://mcp.jina.ai/v1`. Some tools work without an API key and others require one, as listed under [Tools](#tools). A free 10M-token API key needs no signup and is available at [jina.ai/?sui=apikey](https://jina.ai/?sui=apikey). If a client does not expand environment variables, replace `${JINA_API_KEY}` with the key itself.
 
 Clients with remote MCP support:
 
