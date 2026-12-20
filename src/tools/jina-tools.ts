@@ -201,7 +201,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	if (isToolEnabled("capture_screenshot_url")) {
 		server.tool(
 			"capture_screenshot_url",
-			"Screenshot a page as base64 JPEG. Use when the page must be seen rather than read. An image URL is returned as the image itself.",
+			"Screenshot a page as base64 JPEG. Use for charts, layouts, or visuals that must be seen rather than read. An image URL is returned as the image itself.",
 			{
 				url: z.string().url(),
 				firstScreenOnly: z.boolean().default(false).describe("Capture only the first screen instead of the full page. Faster."),
@@ -319,7 +319,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				url: z.union([z.string().url(), z.array(z.string().url()).min(1).max(MAX_BATCH_SIZE)]).describe("Page or PDF URL, or up to 5 URLs to read in parallel."),
 				withAllLinks: z.boolean().optional().describe("Also return every link on the page."),
 				withAllImages: z.boolean().optional().describe("Also return every image on the page."),
-				question: z.string().optional().describe("Return only the passages answering this question, instead of the full body. Omit for the whole page."),
+				question: z.string().optional().describe("Return only the passages answering this question, instead of the full body. Omit for tables, code, or the whole page."),
 				chunk_size: z.number().int().min(1).max(4096).optional().describe("Passage size in words, default 100. Larger gives more surrounding context, smaller pinpoints the answer. Comparable across scripts. Needs `question`."),
 				topk: z.number().int().min(1).max(50).optional().describe("Passages to return, default 1. Needs `question`."),
 				ocr: z.boolean().optional().describe("Read the rendered page as an image with jina-ocr-v1 instead of its HTML. Use for scanned documents and PDFs whose text is not in the markup, and to keep formulas and table structure. Parses ONE page per call, page 1 unless `page` says otherwise, and costs about 40x the tokens per page, so leave off unless the HTML path has failed you."),
