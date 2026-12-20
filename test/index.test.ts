@@ -4,7 +4,7 @@ import { parse as yamlParse } from 'yaml';
 import packageJson from '../package.json';
 import worker from '../src/index.js';
 import { checkBearerToken, describeApiError } from '../src/utils/api-error-handler.js';
-import { respond } from './helpers.js';
+import { respond, stubFetch } from './helpers.js';
 
 /**
  * HTTP surface of the Worker: MCP routes, their aliases, discovery documents,
@@ -114,7 +114,8 @@ test('POST / with a JSON-RPC body reaches the MCP handler, while GET / stays YAM
     assert.match(get.headers.get('content-type') || '', /text\/yaml/);
     const info = yamlParse(await get.text()) as any;
     assert.match(info.usage, /Claude Code:/);
-    assert.match(info.usage, /OpenAI Codex/);
+    assert.match(info.usage, /OpenAI Codex:/);
+    assert.match(info.usage, /codex mcp add jina --url https:\/\/mcp\.jina\.ai\/v1 --bearer-token-env-var JINA_API_KEY/);
     assert.match(info.usage, /mcpServers/);
     assert.equal(info.get_api_key, 'https://jina.ai/?sui=apikey');
     assert.match(info.api_key_note, /10M-token/);
@@ -243,4 +244,56 @@ test('a missing or rejected key points to the free 10M-token key with no signup'
     assert.match(rejected, /no signup/);
     assert.match(rejected, /https:\/\/jina\.ai\/\?sui=apikey/);
     assert.doesNotMatch(rejected, /signing up for an account/);
+});
+
+test('initialize instructions route local command/tool gating and visual chart/table verification', async () => {
+    const response = await postJson('/v1', INIT_BODY);
+    assert.equal(response.status, 200);
+    const message = await sseResult(response);
+    const instructions: string = message.result.instructions;
+    assert.match(instructions, /command-safety/);
+    assert.match(instructions, /tool-guardrails/);
+    assert.match(instructions, /capture_screenshot_url/);
+    assert.match(instructions, /extract_pdf/);
+    assert.match(instructions, /tables, code blocks/);
+    assert.match(instructions, /fail closed/);
+});
+
+test('self-hosted API_BASE_URL routes decide calls to the configured endpoint', async () => {
+    const stub = stubFetch((call) => respond(call.url, 200, {
+        answers: { safe: { type: 'noul', noul: 0.91 } },
+    }));
+    try {
+        const customEnv = { ...env, API_BASE_URL: 'https://decision.internal.example' };
+        const body = JSON.stringify({
+            jsonrpc: '2.0',
+            id: 9,
+            method: 'tools/call',
+            params: {
+                name: 'decide',
+                arguments: {
+                    state: '{"command":"rm -rf /tmp/demo"}',
+                    questions: [{ id: 'safe', type: 'noul', instructions: 'Is this command safe?' }],
+                },
+            },
+        });
+        const response = await worker.fetch(new Request(BASE + '/v1', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json, text/event-stream',
+                Authorization: 'Bearer test-key',
+            },
+            body,
+        }), customEnv, ctx);
+
+        assert.equal(response.status, 200);
+        const message = await sseResult(response);
+        assert.equal(stub.calls.length, 1);
+        assert.equal(stub.calls[0].url, 'https://decision.internal.example/v1/decisions');
+        assert.equal(message.result.isError, undefined);
+        assert.match(message.result.content[0].text, /noul: 0\.91/);
+    } finally {
+        stub.restore();
+    }
 });
