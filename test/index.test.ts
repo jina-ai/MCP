@@ -155,7 +155,14 @@ test('POST /v1 still rejects a malformed MCP-Protocol-Version', async () => {
     assert.equal(response.status, 400);
 });
 
-for (const path of ['/.well-known/mcp/server-card.json', '/.well-known/mcp.json']) {
+for (const path of [
+    '/.well-known/mcp/server-card.json',
+    '/.well-known/mcp.json',
+    '/v1/.well-known/mcp/server-card.json',
+    '/mcp/.well-known/mcp/server-card.json',
+    '/v1/server-card',
+    '/mcp/server-card',
+]) {
     test(`GET ${path} returns the MCP server card with all 14 tools`, async () => {
         const response = await fetchWorker(path);
 

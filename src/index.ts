@@ -34,6 +34,14 @@ const KEYED_TOOLS = ["search_web", "search_arxiv", "search_ssrn", "search_images
 const MCP_ENDPOINT = "https://mcp.jina.ai/v1";
 const SERVER_CARD_URL = "https://mcp.jina.ai/.well-known/mcp/server-card.json";
 const MCP_ROUTE_PATHS = new Set(["/v1", "/mcp", "/sse", "/sse/message"]);
+const SERVER_CARD_PATHS = new Set([
+	"/.well-known/mcp/server-card.json",
+	"/.well-known/mcp.json",
+	"/v1/.well-known/mcp/server-card.json",
+	"/mcp/.well-known/mcp/server-card.json",
+	"/v1/server-card",
+	"/mcp/server-card",
+]);
 const PROTECTED_RESOURCE_PATHS = new Set([
 	"/.well-known/oauth-protected-resource",
 	"/.well-known/oauth-protected-resource/v1",
@@ -469,7 +477,7 @@ export default {
 		}
 
 		// Discovery documents
-		if (pathname === "/.well-known/mcp/server-card.json" || pathname === "/.well-known/mcp.json") {
+		if (SERVER_CARD_PATHS.has(pathname)) {
 			return jsonResponse(buildServerCard(), 200, method);
 		}
 		if (PROTECTED_RESOURCE_PATHS.has(pathname)) {
