@@ -68,8 +68,10 @@ export interface ReadUrlResult {
     withAllLinks: boolean;
     withAllImages: boolean;
     /**
-     * True when svip already looked at the returned passages for a prompt
-     * injection, so the safety filter does not ask about the same text again.
+     * True only when svip judged every text field of the result. A question
+     * read also carries the page title and url, which svip's passage verdict
+     * did not look at, so it stays false and the safety filter screens the
+     * whole result instead of letting an injected title through.
      * Not part of what the model is sent.
      */
     screened?: boolean;
@@ -442,7 +444,8 @@ export async function readUrlFromConfig(
                     },
                     withAllLinks: false,
                     withAllImages: false,
-                    screened: passages.injection !== undefined,
+                    // svip judged the passages, not the title/url beside them.
+                    screened: false,
                 };
             }
         }

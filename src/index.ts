@@ -175,7 +175,7 @@ function buildServerCard() {
 			include_tags: "Comma-separated tool tags to include",
 			exclude_tags: "Comma-separated tool tags to exclude",
 			max_tokens: "Cap read_url response tokens (0 disables truncation)",
-			safety_filter: "on screens read and search output for prompt injection",
+			safety_filter: "on screens read, search and extract_pdf output for prompt injection",
 			verify: "on verifies passages of question reads with jina-decision-v1",
 		},
 		server_card: SERVER_CARD_URL,
@@ -546,10 +546,10 @@ JSON:
 						max_tokens: "Cap the size of read_url responses in tokens (0 disables truncation)"
 					},
 					safety_filter: {
-						description: "Screen the text that read_url and the search tools return for prompt injection with jina-decision-v1, and say so ahead of any text that tries to instruct the model. Nothing is removed.",
-						argument: "safety_filter: true on a read_url or search call screens that call (default false).",
+						description: "Screen the text that read_url, the search tools and extract_pdf return for prompt injection with jina-decision-v1, and say so ahead of any text that tries to instruct the model. Nothing is removed.",
+						argument: "safety_filter: true on a read_url, search or extract_pdf call screens that call (default false).",
 						parameter: "safety_filter=on screens every call of the connection, whatever the argument says (default off). Needs a key and costs one decision call per 16 KB returned.",
-						question_reads: "A read_url with a question is screened in the call that verifies its passages, as with verify.",
+						question_reads: "A read_url with a question has its passages screened in the verifier call; the title and url beside them are screened by safety_filter.",
 						example: "/v1?safety_filter=on"
 					},
 					verify: {

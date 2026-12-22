@@ -231,7 +231,7 @@ A client that connects through `mcp-remote` can also drop tools at the proxy wit
 
 ## Safety filter
 
-A web page or a search result can contain text written to instruct the model that reads it, an attack known as indirect prompt injection. `read_url` and the search tools accept the argument `safety_filter`. With `safety_filter: true`, the server passes the text that the call returns to [jina-decision-v1](https://jina.ai/models/jina-decision-v1) before the model reads it, and inserts a warning before every part that reads as such an instruction.
+A web page, search result or PDF caption can contain text written to instruct the model that reads it, an attack known as indirect prompt injection. `read_url`, the search tools and `extract_pdf` accept the argument `safety_filter`. With `safety_filter: true`, the server passes the text that the call returns to [jina-decision-v1](https://jina.ai/models/jina-decision-v1) before the model reads it, and inserts a warning before every part that reads as such an instruction.
 
 ```jsonc
 { "query": "free vpn download", "safety_filter": true }

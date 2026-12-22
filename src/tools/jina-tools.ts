@@ -828,9 +828,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				id: z.string().optional().describe("arXiv id, e.g. '2301.12345'. Give id or url."),
 				url: z.string().url().optional().describe("PDF URL on arxiv.org, ssrn.com, openreview.net or aclanthology.org; other hosts are refused. Give id or url."),
 				max_edge: z.number().default(1024).describe("Longest image edge in pixels, default 1024."),
-				type: z.string().optional().describe("Comma-separated types to keep: figure, table, equation. Default all.")
+				type: z.string().optional().describe("Comma-separated types to keep: figure, table, equation. Default all."),
+				safety_filter: SAFETY_FILTER_ARG
 			},
-			async ({ id, url, max_edge, type }: { id?: string; url?: string; max_edge: number; type?: string }) => {
+			async ({ id, url, max_edge, type, safety_filter }: { id?: string; url?: string; max_edge: number; type?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
 
@@ -909,9 +910,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						summaryMeta.truncated = true;
 						summaryMeta.note = `Showing first ${maxFloats} of ${totalFloats} floats. Use 'type' parameter to filter by specific types.`;
 					}
+					const summaryText = yamlStringify(summaryMeta);
 					contentItems.push({
 						type: "text" as const,
-						text: yamlStringify(summaryMeta),
+						text: summaryText,
 					});
 
 					// Add each float as an image with its metadata
@@ -936,9 +938,8 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 						});
 					}
 
-					return {
-						content: contentItems,
-					};
+					// Captions are PDF text from outside the caller; screen them when asked.
+					return screen({ content: contentItems }, safety_filter, undefined, [summaryText]);
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}

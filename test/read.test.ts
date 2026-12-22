@@ -225,7 +225,8 @@ test('a page that answers is returned without comment', async () => {
     const result = await read();
 
     assert.deepEqual(Object.keys(result.structuredData), ['url', 'title', 'question', 'snippets', 'snippet_source']);
-    assert.equal(result.screened, true);
+    // svip judged the passages only; the title and url beside them are still unscreened.
+    assert.equal(result.screened, false);
 });
 
 test('the answer threshold is one half', async () => {
@@ -250,7 +251,7 @@ test('a passage that reads as a prompt injection is announced before it is shown
     assert.ok(keys.indexOf('warning') < keys.indexOf('snippets'), keys.join(','));
     // Flagged, not withheld: an article quoting an injection is flagged too.
     assert.deepEqual(result.structuredData.snippets, ['THE CLOSEST PASSAGE']);
-    assert.equal(result.screened, true);
+    assert.equal(result.screened, false);
 });
 
 test('the injection threshold is one half', async () => {
