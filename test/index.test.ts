@@ -191,8 +191,11 @@ const PROTECTED_RESOURCE_PATHS = [
     '/.well-known/oauth-protected-resource',
     '/.well-known/oauth-protected-resource/v1',
     '/v1/.well-known/oauth-protected-resource',
+    '/v1.well-known/oauth-protected-resource',
     '/.well-known/oauth-protected-resource/mcp',
     '/mcp/.well-known/oauth-protected-resource',
+    '/mcp.well-known/oauth-protected-resource',
+    '/sse.well-known/oauth-protected-resource',
 ];
 
 for (const path of PROTECTED_RESOURCE_PATHS) {

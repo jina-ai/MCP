@@ -50,6 +50,9 @@ const PROTECTED_RESOURCE_PATHS = new Set([
 	"/v1/.well-known/oauth-protected-resource",
 	"/mcp/.well-known/oauth-protected-resource",
 	"/sse/.well-known/oauth-protected-resource",
+	"/v1.well-known/oauth-protected-resource",
+	"/mcp.well-known/oauth-protected-resource",
+	"/sse.well-known/oauth-protected-resource",
 ]);
 
 const CORS_HEADERS: Record<string, string> = {
