@@ -16,7 +16,7 @@
 		"@modelcontextprotocol/sdk": "^1.32.3",
 		"agents": "^0.3.6",
 		"yaml": "^2.8.1",
-		"zod": "^3.25.67"
+		"zod": "^4.6.6"
 	},
 	"overrides": {
 		"@modelcontextprotocol/sdk": "$@modelcontextprotocol/sdk"
