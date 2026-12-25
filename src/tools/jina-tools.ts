@@ -35,6 +35,7 @@ import {
 	formatParallelSearchResultsToContentItems
 } from "../utils/search.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 
 
 /**
@@ -80,6 +81,31 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	});
 	// Helper to check if a tool is enabled
 	const isToolEnabled = (toolName: string) => enabledTools === null || enabledTools.has(toolName);
+	// Every tool on this server only reads or computes; none mutates external state.
+	// Both top-level title (MCP 2025-06-18+) and annotations.title (MCP 2025-03-26)
+	// are populated from one source string.
+	const readOnlyTool = <InputArgs extends Record<string, z.ZodTypeAny>>(
+		title: string,
+		openWorldHint: boolean,
+		description: string,
+		inputSchema: InputArgs,
+	): {
+		title: string;
+		description: string;
+		inputSchema: InputArgs;
+		annotations: ToolAnnotations;
+	} => ({
+		title,
+		description,
+		inputSchema,
+		annotations: {
+			title,
+			readOnlyHint: true,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint,
+		},
+	});
 	// The two checks by jina-decision-v1 are off until asked for. A call asks with
 	// the argument; ?safety_filter=on or ?verify=on in the endpoint URL asks for
 	// every call of the connection, whatever the argument says. Worded once, so
@@ -148,10 +174,10 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Primer tool - provides current world knowledge for LLMs
 	if (isToolEnabled("primer")) {
-		server.tool(
+		server.registerTool(
 			"primer",
-			"Current time, user location and network environment for the session. Use before answering anything time- or location-dependent.",
-			{},
+			readOnlyTool("Get Session Context", false, "Current time, user location and network environment for the session. Use before answering anything time- or location-dependent.", {
+			}),
 			async () => {
 				try {
 					const props = getProps();
@@ -173,12 +199,11 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Guess datetime from URL tool - analyzes web pages for datetime information
 	if (isToolEnabled("guess_datetime_url")) {
-		server.tool(
+		server.registerTool(
 			"guess_datetime_url",
-			"Guess when a page was published or last updated, with a confidence score. Checks HTTP headers, metadata, Schema.org, visible dates, feeds and sitemaps.",
-			{
+			readOnlyTool("Guess Page Datetime", true, "Guess when a page was published or last updated, with a confidence score. Checks HTTP headers, metadata, Schema.org, visible dates, feeds and sitemaps.", {
 				url: z.string().url()
-			},
+			}),
 			async ({ url }: { url: string }) => {
 				try {
 					// Import the utility function
@@ -199,14 +224,13 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Screenshot tool - captures web page screenshots
 	if (isToolEnabled("capture_screenshot_url")) {
-		server.tool(
+		server.registerTool(
 			"capture_screenshot_url",
-			"Screenshot a page as base64 JPEG. Use for charts, layouts, or visuals that must be seen rather than read. An image URL is returned as the image itself.",
-			{
+			readOnlyTool("Capture Page Screenshot", true, "Screenshot a page as base64 JPEG. Use for charts, layouts, or visuals that must be seen rather than read. An image URL is returned as the image itself.", {
 				url: z.string().url(),
 				firstScreenOnly: z.boolean().default(false).describe("Capture only the first screen instead of the full page. Faster."),
 				return_url: z.boolean().default(false).describe("Return URLs instead of base64 images.")
-			},
+			}),
 			async ({ url, firstScreenOnly, return_url }: { url: string; firstScreenOnly: boolean; return_url: boolean }) => {
 				try {
 					const props = getProps();
@@ -312,10 +336,9 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Read URL tool - converts any URL to markdown via r.jina.ai
 	if (isToolEnabled("read_url")) {
-		server.tool(
+		server.registerTool(
 			"read_url",
-			"Fetch a URL (page or PDF) as clean markdown. Pass `question` to get only the passages answering it instead of the whole page - far cheaper than reading the full body into context.",
-			{
+			readOnlyTool("Read URL", true, "Fetch a URL (page or PDF) as clean markdown. Pass `question` to get only the passages answering it instead of the whole page - far cheaper than reading the full body into context.", {
 				url: z.union([z.string().url(), z.array(z.string().url()).min(1).max(MAX_BATCH_SIZE)]).describe("Page or PDF URL, or up to 5 URLs to read in parallel."),
 				withAllLinks: z.boolean().optional().describe("Also return every link on the page."),
 				withAllImages: z.boolean().optional().describe("Also return every image on the page."),
@@ -326,7 +349,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				page: z.number().int().min(1).optional().describe("Which page the OCR pass should parse, 1-based. Needs `ocr`; the HTML path returns the whole document at once."),
 				verify: VERIFY_ARG,
 				safety_filter: SAFETY_FILTER_ARG
-			},
+			}),
 			async ({ url, withAllLinks, withAllImages, question, chunk_size, topk, ocr, page, verify: verifyAsked, safety_filter }: { url: string | string[]; withAllLinks?: boolean; withAllImages?: boolean; question?: string; chunk_size?: number; topk?: number; ocr?: boolean; page?: number; verify?: boolean; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
@@ -421,10 +444,9 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Search Web tool - search the web using Jina Search API
 	if (isToolEnabled("search_web")) {
-		server.tool(
+		server.registerTool(
 			"search_web",
-			"Search the web. Returns titles, URLs and search-engine snippets.",
-			{
+			readOnlyTool("Search Web", true, "Search the web. Returns titles, URLs and search-engine snippets.", {
 				query: z.union([z.string(), z.array(z.string()).min(1).max(MAX_BATCH_SIZE)]),
 				num: z.number().int().min(1).max(10).default(10),
 				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
@@ -432,7 +454,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				gl: z.string().optional().describe("Country code, e.g. 'de'."),
 				hl: z.string().optional().describe("Language code, e.g. 'zh-cn'."),
 				safety_filter: SAFETY_FILTER_ARG
-			},
+			}),
 			async ({ query, num, tbs, location, gl, hl, safety_filter }: { query: string | string[]; num: number; tbs?: string; location?: string; gl?: string; hl?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
@@ -453,15 +475,14 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Search Arxiv tool - search arxiv papers using Jina Search API
 	if (isToolEnabled("search_arxiv")) {
-		server.tool(
+		server.registerTool(
 			"search_arxiv",
-			"Search arXiv preprints (physics, maths, CS, quantitative biology and finance).",
-			{
+			readOnlyTool("Search arXiv", true, "Search arXiv preprints (physics, maths, CS, quantitative biology and finance).", {
 				query: z.union([z.string(), z.array(z.string()).min(1).max(MAX_BATCH_SIZE)]),
 				num: z.number().int().min(1).max(10).default(10),
 				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
 				safety_filter: SAFETY_FILTER_ARG
-			},
+			}),
 			async ({ query, num, tbs, safety_filter }: { query: string | string[]; num: number; tbs?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
@@ -481,15 +502,14 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Search SSRN tool - search SSRN papers using Jina Search API
 	if (isToolEnabled("search_ssrn")) {
-		server.tool(
+		server.registerTool(
 			"search_ssrn",
-			"Search SSRN working papers (social science, economics, law, finance, management).",
-			{
+			readOnlyTool("Search SSRN", true, "Search SSRN working papers (social science, economics, law, finance, management).", {
 				query: z.union([z.string(), z.array(z.string()).min(1).max(MAX_BATCH_SIZE)]),
 				num: z.number().int().min(1).max(10).default(10),
 				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
 				safety_filter: SAFETY_FILTER_ARG
-			},
+			}),
 			async ({ query, num, tbs, safety_filter }: { query: string | string[]; num: number; tbs?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
@@ -509,15 +529,14 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Search Jina Blog tool - search Jina AI news/blog posts using Ghost Content API
 	if (isToolEnabled("search_jina_blog")) {
-		server.tool(
+		server.registerTool(
 			"search_jina_blog",
-			"Search Jina AI's news and blog at jina.ai/news: product announcements, model releases, technical write-ups.",
-			{
+			readOnlyTool("Search Jina Blog", false, "Search Jina AI's news and blog at jina.ai/news: product announcements, model releases, technical write-ups.", {
 				query: z.union([z.string(), z.array(z.string()).min(1).max(MAX_BATCH_SIZE)]),
 				num: z.number().int().min(1).max(100).default(30),
 				tbs: z.string().optional().describe("Age limit: qdr:h, qdr:d, qdr:w, qdr:m, qdr:y (hour to year)."),
 				safety_filter: SAFETY_FILTER_ARG
-			},
+			}),
 			async ({ query, num, tbs, safety_filter }: { query: string | string[]; num: number; tbs?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
@@ -542,10 +561,9 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	// Search Images tool - the results as numbered rows, their pictures on numbered sheets
 	// (utils/image-search.ts)
 	if (isToolEnabled("search_images")) {
-		server.tool(
+		server.registerTool(
 			"search_images",
-			"Search the web for images. Returns numbered results (title, size, image and page URLs) and their pictures drawn on numbered sheets, 12 to 16 to an image, so all can be compared at a glance.",
-			{
+			readOnlyTool("Search Images", true, "Search the web for images. Returns numbered results (title, size, image and page URLs) and their pictures drawn on numbered sheets, 12 to 16 to an image, so all can be compared at a glance.", {
 				query: z.string(),
 				num: z.number().int().min(1).max(50).default(10),
 				return_url: z.boolean().default(false).describe("Return URLs and metadata only, no pictures."),
@@ -554,7 +572,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				gl: z.string().optional().describe("Country code, e.g. 'de'."),
 				hl: z.string().optional().describe("Language code, e.g. 'zh-cn'."),
 				safety_filter: SAFETY_FILTER_ARG
-			},
+			}),
 			async ({ query, num, return_url, tbs, location, gl, hl, safety_filter }: SearchImageArgs & { num: number; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
@@ -580,14 +598,13 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Sort by relevance tool - rerank documents using Jina reranker API
 	if (isToolEnabled("sort_by_relevance")) {
-		server.tool(
+		server.registerTool(
 			"sort_by_relevance",
-			"Rerank documents by relevance to a query, using Jina Reranker.",
-			{
+			readOnlyTool("Sort by Relevance", false, "Rerank documents by relevance to a query, using Jina Reranker.", {
 				query: z.string(),
 				documents: z.array(z.string()).min(1).max(1024).describe("Documents to rank, up to 1024."),
 				top_n: z.number().int().min(1).optional()
-			},
+			}),
 			async ({ query, documents, top_n }: { query: string; documents: string[]; top_n?: number }) => {
 				try {
 					const props = getProps();
@@ -654,13 +671,12 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Deduplicate strings tool - get top-k unique strings using embeddings and submodular optimization
 	if (isToolEnabled("deduplicate_strings")) {
-		server.tool(
+		server.registerTool(
 			"deduplicate_strings",
-			"Select the top-k semantically distinct strings from a list, dropping near-duplicates.",
-			{
+			readOnlyTool("Deduplicate Strings", false, "Select the top-k semantically distinct strings from a list, dropping near-duplicates.", {
 				strings: z.array(z.string()).min(1).max(1000).describe("Strings to deduplicate, up to 1000."),
 				k: z.number().int().min(1).optional().describe("How many to keep. Omit to pick k automatically from diminishing returns.")
-			},
+			}),
 			async ({ strings, k }: { strings: string[]; k?: number }) => {
 				try {
 					const props = getProps();
@@ -747,10 +763,9 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	// Decide tool - closed questions about a state, each answered with a probability for
 	// every answer offered (utils/decision.ts)
 	if (isToolEnabled("decide")) {
-		server.tool(
+		server.registerTool(
 			"decide",
-			"Answer closed questions about a state (a message, a page, a tool call about to run) with jina-decision-v1, with a probability for every answer offered. A question is a choice among options you name, a yes/no, or a score on levels you define. Use to classify, route, grade or filter, and to check untrusted text for prompt injection or unsafe actions. Not for open-ended answers.",
-			{
+			readOnlyTool("Answer Closed Questions", false, "Answer closed questions about a state (a message, a page, a tool call about to run) with jina-decision-v1, with a probability for every answer offered. A question is a choice among options you name, a yes/no, or a score on levels you define. Use to classify, route, grade or filter, and to check untrusted text for prompt injection or unsafe actions. Not for open-ended answers.", {
 				// The API also takes an object or a list and reads it as JSON. Listed as
 				// text alone, because a schema for "any object or list" has untyped parts
 				// that some clients refuse, and one refused tool can cost them the whole
@@ -772,7 +787,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 					// and are read as the object they stand for (namedOptions).
 					criteria: z.preprocess(namedOptions, z.union([z.record(z.preprocess((description) => description ?? "", z.string())), z.array(z.string())]).optional()).describe("choice: 2 to 255 options, as an object from each option name to what it covers, such as {\"billing\": \"charges and refunds\", \"other\": \"none of these\"}, or as a list of names; add one such as `other` or `not stated` when none of yours may apply. score: a list of 2 to 10 level descriptions, lowest first. noul: optional {\"true\": ..., \"false\": ...} saying what yes and no mean."),
 				}))).describe("The questions. Each is answered on its own, from the state alone."),
-			},
+			}),
 			async ({ state, questions }: DecideArgs) => {
 				try {
 					const props = getProps();
@@ -793,15 +808,14 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	// Security check tool - runs one pack from jina-ai/security-questions with
 	// jina-decision-v1 and labels each answer by the pack's thresholds
 	if (isToolEnabled("security_check")) {
-		server.tool(
+		server.registerTool(
 			"security_check",
-			"Run a named pack of closed security questions from jina-ai/security-questions with jina-decision-v1 and return thresholded labels. Covers prompt injection, tool and command guardrails, secret exfiltration, malicious skills, policy refusal, and security triage. Fetches the latest catalog with a bundled fallback. For your own questions use decide.",
-			{
+			readOnlyTool("Run Security Check", false, "Run a named pack of closed security questions from jina-ai/security-questions with jina-decision-v1 and return thresholded labels. Covers prompt injection, tool and command guardrails, secret exfiltration, malicious skills, policy refusal, and security triage. Fetches the latest catalog with a bundled fallback. For your own questions use decide.", {
 				state: z.preprocess((value) => (value && typeof value === "object" ? JSON.stringify(value) : value), z.string()).describe("What to check, as text; structured data as a JSON object or list. Questions with state_format.kind=object require an object or its JSON string."),
 				pack: z.enum(SECURITY_PACKS).describe("Pack: direct-injection or indirect-injection for untrusted text and retrieved content; tool-guardrails or command-safety for proposed actions; secret-exfiltration for hidden prompt or credential disclosure; malicious-skills for skills and MCP tools; policy-refusal for safety policy; security-triage for vulnerability and log triage."),
 				question_ids: z.array(z.string()).min(1).optional().describe("Subset of question ids from this pack; omit for all."),
 				max_chars: z.number().int().min(1).optional().describe("Optional cap on state characters; longer states are cut and flagged truncated. Omit to send the full state."),
-			},
+			}),
 			async ({ state, pack, question_ids, max_chars }: { state: string; pack: SecurityPack; question_ids?: string[]; max_chars?: number }) => {
 				try {
 					const props = getProps();
@@ -821,16 +835,15 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 	// Extract PDF tool - extract figures, tables, and equations from PDF documents
 	if (isToolEnabled("extract_pdf")) {
-		server.tool(
+		server.registerTool(
 			"extract_pdf",
-			"Extract figures, tables and equations from a PDF as images, by arXiv id or URL.",
-			{
+			readOnlyTool("Extract PDF", true, "Extract figures, tables and equations from a PDF as images, by arXiv id or URL.", {
 				id: z.string().optional().describe("arXiv id, e.g. '2301.12345'. Give id or url."),
 				url: z.string().url().optional().describe("PDF URL on arxiv.org, ssrn.com, openreview.net or aclanthology.org; other hosts are refused. Give id or url."),
 				max_edge: z.number().default(1024).describe("Longest image edge in pixels, default 1024."),
 				type: z.string().optional().describe("Comma-separated types to keep: figure, table, equation. Default all."),
 				safety_filter: SAFETY_FILTER_ARG
-			},
+			}),
 			async ({ id, url, max_edge, type, safety_filter }: { id?: string; url?: string; max_edge: number; type?: string; safety_filter?: boolean }) => {
 				try {
 					const props = getProps();
