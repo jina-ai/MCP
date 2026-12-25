@@ -84,7 +84,19 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	// Every tool on this server only reads or computes; none mutates external state.
 	// Both top-level title (MCP 2025-06-18+) and annotations.title (MCP 2025-03-26)
 	// are populated from one source string.
-	const readOnlyTool = <InputArgs extends Record<string, z.ZodTypeAny>>(
+	const closedObject = <Shape extends Record<string, z.ZodType>>(shape: Shape) => z.object(shape).meta({ additionalProperties: false });
+	function readOnlyTool(
+		title: string,
+		openWorldHint: boolean,
+		description: string,
+		inputSchema: Record<string, never>,
+	): {
+		title: string;
+		description: string;
+		inputSchema: Record<string, never>;
+		annotations: ToolAnnotations;
+	};
+	function readOnlyTool<InputArgs extends Record<string, z.ZodType>>(
 		title: string,
 		openWorldHint: boolean,
 		description: string,
@@ -92,20 +104,33 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 	): {
 		title: string;
 		description: string;
-		inputSchema: InputArgs;
+		inputSchema: z.ZodObject<InputArgs>;
 		annotations: ToolAnnotations;
-	} => ({
-		title,
-		description,
-		inputSchema,
-		annotations: {
+	};
+	function readOnlyTool(
+		title: string,
+		openWorldHint: boolean,
+		description: string,
+		inputSchema: Record<string, z.ZodType>,
+	): {
+		title: string;
+		description: string;
+		inputSchema: any;
+		annotations: ToolAnnotations;
+	} {
+		return {
 			title,
-			readOnlyHint: true,
-			destructiveHint: false,
-			idempotentHint: true,
-			openWorldHint,
-		},
-	});
+			description,
+			inputSchema: Object.keys(inputSchema).length === 0 ? inputSchema : closedObject(inputSchema),
+			annotations: {
+				title,
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint,
+			},
+		};
+	}
 	// The two checks by jina-decision-v1 are off until asked for. A call asks with
 	// the argument; ?safety_filter=on or ?verify=on in the endpoint URL asks for
 	// every call of the connection, whatever the argument says. Worded once, so
@@ -202,7 +227,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 		server.registerTool(
 			"guess_datetime_url",
 			readOnlyTool("Guess Page Datetime", true, "Guess when a page was published or last updated, with a confidence score. Checks HTTP headers, metadata, Schema.org, visible dates, feeds and sitemaps.", {
-				url: z.string().url()
+				url: z.url()
 			}),
 			async ({ url }: { url: string }) => {
 				try {
@@ -227,7 +252,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 		server.registerTool(
 			"capture_screenshot_url",
 			readOnlyTool("Capture Page Screenshot", true, "Screenshot a page as base64 JPEG. Use for charts, layouts, or visuals that must be seen rather than read. An image URL is returned as the image itself.", {
-				url: z.string().url(),
+				url: z.url(),
 				firstScreenOnly: z.boolean().default(false).describe("Capture only the first screen instead of the full page. Faster."),
 				return_url: z.boolean().default(false).describe("Return URLs instead of base64 images.")
 			}),
@@ -339,7 +364,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 		server.registerTool(
 			"read_url",
 			readOnlyTool("Read URL", true, "Fetch a URL (page or PDF) as clean markdown. Pass `question` to get only the passages answering it instead of the whole page - far cheaper than reading the full body into context.", {
-				url: z.union([z.string().url(), z.array(z.string().url()).min(1).max(MAX_BATCH_SIZE)]).describe("Page or PDF URL, or up to 5 URLs to read in parallel."),
+				url: z.union([z.url(), z.array(z.url()).min(1).max(MAX_BATCH_SIZE)]).describe("Page or PDF URL, or up to 5 URLs to read in parallel."),
 				withAllLinks: z.boolean().optional().describe("Also return every link on the page."),
 				withAllImages: z.boolean().optional().describe("Also return every image on the page."),
 				question: z.string().optional().describe("Return only the passages answering this question, instead of the full body. Omit for tables, code, or the whole page."),
@@ -773,7 +798,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 				state: z.preprocess((value) => (value && typeof value === "object" ? JSON.stringify(value) : value), z.string()).describe("What the questions are about, as text; structured data as JSON. Put in everything a question needs. At most 32767 tokens with each question, so send longer text in parts. No images."),
 				// Listed as an array of {id, ...}, the shape a small model gets right. The
 				// object keyed by id that the API takes is read as the same (listedQuestions).
-				questions: z.preprocess(listedQuestions, z.array(z.object({
+				questions: z.preprocess(listedQuestions, z.array(closedObject({
 					id: z.string().describe("A name for this question; its answer comes back under it."),
 					// The answers are normalised over what a question offers, so one that offers
 					// no way out still names a winner. This sentence and the one on `criteria`
@@ -785,7 +810,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 					instructions: z.preprocess((value) => value ?? undefined, z.string().optional()).describe("The question."),
 					// Options also come as a list of {name, description} from small models,
 					// and are read as the object they stand for (namedOptions).
-					criteria: z.preprocess(namedOptions, z.union([z.record(z.preprocess((description) => description ?? "", z.string())), z.array(z.string())]).optional()).describe("choice: 2 to 255 options, as an object from each option name to what it covers, such as {\"billing\": \"charges and refunds\", \"other\": \"none of these\"}, or as a list of names; add one such as `other` or `not stated` when none of yours may apply. score: a list of 2 to 10 level descriptions, lowest first. noul: optional {\"true\": ..., \"false\": ...} saying what yes and no mean."),
+					criteria: z.preprocess(namedOptions, z.union([z.record(z.string(), z.preprocess((description) => description ?? "", z.string())).meta({ propertyNames: undefined }), z.array(z.string())]).optional()).describe("choice: 2 to 255 options, as an object from each option name to what it covers, such as {\"billing\": \"charges and refunds\", \"other\": \"none of these\"}, or as a list of names; add one such as `other` or `not stated` when none of yours may apply. score: a list of 2 to 10 level descriptions, lowest first. noul: optional {\"true\": ..., \"false\": ...} saying what yes and no mean."),
 				}))).describe("The questions. Each is answered on its own, from the state alone."),
 			}),
 			async ({ state, questions }: DecideArgs) => {
@@ -839,7 +864,7 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 			"extract_pdf",
 			readOnlyTool("Extract PDF", true, "Extract figures, tables and equations from a PDF as images, by arXiv id or URL.", {
 				id: z.string().optional().describe("arXiv id, e.g. '2301.12345'. Give id or url."),
-				url: z.string().url().optional().describe("PDF URL on arxiv.org, ssrn.com, openreview.net or aclanthology.org; other hosts are refused. Give id or url."),
+				url: z.url().optional().describe("PDF URL on arxiv.org, ssrn.com, openreview.net or aclanthology.org; other hosts are refused. Give id or url."),
 				max_edge: z.number().default(1024).describe("Longest image edge in pixels, default 1024."),
 				type: z.string().optional().describe("Comma-separated types to keep: figure, table, equation. Default all."),
 				safety_filter: SAFETY_FILTER_ARG
