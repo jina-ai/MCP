@@ -16,6 +16,20 @@
  */
 export const SEARCH_REQUEST_TIMEOUT_MS = 30000;
 
+/**
+ * One deep_research call. dipsearch has its own 510s request budget inside a
+ * 600s Cloud Run timeout, so this Worker waits 540s: longer than dipsearch's
+ * budget so its answer has time to arrive, shorter than the platform cutoff.
+ */
+export const DEEPSEARCH_BUDGET_MS = 510000;
+export const DEEP_RESEARCH_TIMEOUT_MS = 540000;
+
+/**
+ * Progress notification interval during deep_research. MCP clients default to
+ * a 60s request timeout and reset it on progress, while a run takes minutes.
+ */
+export const DEEP_RESEARCH_HEARTBEAT_MS = 15000;
+
 /** One full-page read through r.jina.ai. */
 export const READ_REQUEST_TIMEOUT_MS = 30000;
 
@@ -115,6 +129,7 @@ export function describeLimits(): Record<string, string> {
 		decide: seconds(DECISION_TIMEOUT_MS),
 		security_check: `${seconds(SECURITY_CATALOG_TIMEOUT_MS)} for the catalog, then ${seconds(DECISION_TIMEOUT_MS)} for the decisions`,
 		extract_pdf: seconds(EXTRACT_PDF_TIMEOUT_MS),
+		deep_research: seconds(DEEP_RESEARCH_TIMEOUT_MS),
 		safety_filter: `${seconds(SAFETY_TIMEOUT_MS)} more at most, when it is on`,
 	};
 }

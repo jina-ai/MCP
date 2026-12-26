@@ -6,6 +6,7 @@ declare namespace Cloudflare {
         JINA_API_KEY?: string;
         VITE_GHOST_API_KEY?: string;
         API_BASE_URL?: string;
+        DEEPSEARCH_BASE_URL?: string;
     }
 }
 interface Env extends Cloudflare.Env { }

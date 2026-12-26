@@ -84,6 +84,9 @@ async function countTokens(content: string, bearerToken: string, apiBaseUrl: str
 /** Reserve a little budget for the "content was truncated" notice */
 const TRUNCATION_NOTICE_TOKENS = 64;
 
+/** Default advice after truncation, for tools whose result is a list of URLs. */
+const DEFAULT_TRUNCATION_HINT = 'Re-run with fewer URLs, or read the omitted URLs individually';
+
 /**
  * Aim below the client's limit rather than exactly at it.
  *
@@ -145,7 +148,8 @@ async function truncateContentItems(
     contentItems: ContentItem[],
     bearerToken: string,
     maxTokens: number = MAX_TOKENS,
-    apiBaseUrl: string = 'https://api.jina.ai'
+    apiBaseUrl: string = 'https://api.jina.ai',
+    truncationHint: string = DEFAULT_TRUNCATION_HINT
 ): Promise<ContentItem[]> {
     const textItems = contentItems.filter((item): item is TextContentItem => item.type === 'text');
     if (textItems.length === 0) {
@@ -231,7 +235,7 @@ async function truncateContentItems(
     if (notes.length > 0) {
         kept.push({
             type: 'text',
-            text: `[jina-mcp] Response exceeded the ${maxTokens}-token client limit: ${notes.join('; ')}. Re-run with fewer URLs, or read the omitted URLs individually, to see the rest.`,
+            text: `[jina-mcp] Response exceeded the ${maxTokens}-token client limit: ${notes.join('; ')}. ${truncationHint}, to see the rest.`,
         });
     }
 
@@ -266,7 +270,8 @@ export async function applyTokenGuardrail(
     bearerToken: string,
     clientName?: string,
     apiBaseUrl: string = 'https://api.jina.ai',
-    explicitMaxTokens?: number
+    explicitMaxTokens?: number,
+    truncationHint: string = DEFAULT_TRUNCATION_HINT
 ): Promise<{ content: ContentItem[]; isError?: boolean }> {
     const maxTokens = explicitMaxTokens ?? (shouldApplyGuardrail(clientName) ? MAX_TOKENS : undefined);
 
@@ -283,7 +288,8 @@ export async function applyTokenGuardrail(
         response.content,
         bearerToken,
         maxTokens,
-        apiBaseUrl
+        apiBaseUrl,
+        truncationHint
     );
 
     return {

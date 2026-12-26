@@ -80,6 +80,7 @@ The endpoints `/mcp` and `/sse` are aliases of `/v1`. All use the Streamable HTT
 | `decide` | Answer closed questions about a text with a probability for every answer | Yes |
 | `security_check` | Run a security-questions pack against a text or JSON state and return thresholded labels | Yes |
 | `extract_pdf` | Extract figures, tables and equations from a PDF, given an arXiv id or a URL on arxiv.org, ssrn.com, openreview.net or aclanthology.org | Yes |
+| `deep_research` | Run a multi-step research agent over the web and return a cited Markdown answer. Takes up to several minutes | Yes |
 
 Tools marked Optional work without a key at a lower [rate limit](https://jina.ai/api-dashboard/rate-limit). `read_url` and the search tools other than `search_images` accept an array of up to 5 URLs or queries and process them concurrently, with the other arguments applied to every entry.
 
@@ -115,6 +116,18 @@ With `ocr`, the rendered page is read as an image by [jina-ocr-v1](https://jina.
 Claude Code, Claude Desktop and Cursor reject tool responses above 25,000 tokens. For these clients the server truncates a `read_url` response to fit and appends a `[jina-mcp]` note that states what was cut. The query parameter `max_tokens` on the endpoint URL sets this budget for any client, and `max_tokens=0` disables truncation.
 
 A `read_url` call takes at most 8 MB of page text from the reader over all its URLs, and a page that goes past that returns an error. Of the text it takes, a call returns at most 2,000,000 characters. A longer page is cut there, and a `note` ahead of the text states the full length. For a page of that size, `question` returns the passages that matter.
+
+### `deep_research`
+
+`deep_research` takes one `query` and runs a multi-step research agent over the web, returning a single cited Markdown answer. The reasoning trace and service statistics are not returned. It takes up to several minutes (540s server timeout, with its own upstream budget of 510s) and costs more than `search_web` or `read_url`, so use it for multi-hop research questions rather than simple lookups.
+
+```jsonc
+{ "query": "How do the major inference engines compare on long-context throughput?" }
+```
+
+MCP clients default to a 60s request timeout. The server sends `notifications/progress` immediately and every 15s while a query runs, so a client that advertises a progress token and resets its timeout on progress keeps waiting; clients that do not can raise their request timeout to 600s.
+
+A service that itself backs DeepSearch or runs its own nested research loop should hide this tool to prevent recursion: connect with `?exclude_tools=deep_research` or `?exclude_tags=research`.
 
 ### `search_images`
 
@@ -213,6 +226,7 @@ The `include` parameters select the tools to register, and the `exclude` paramet
 | `utility` | `primer`, `guess_datetime_url`, `extract_pdf` |
 | `rerank` | `sort_by_relevance`, `deduplicate_strings` |
 | `decision` | `decide`, `security_check` |
+| `research` | `deep_research` |
 
 ```json
 {

@@ -29,6 +29,7 @@ const TOOL_CONTRACT = [
     { name: 'decide', title: 'Answer Closed Questions', openWorldHint: false },
     { name: 'security_check', title: 'Run Security Check', openWorldHint: false },
     { name: 'extract_pdf', title: 'Extract PDF', openWorldHint: true },
+    { name: 'deep_research', title: 'Deep Research', openWorldHint: true },
 ] as const;
 
 type ToolContract = (typeof TOOL_CONTRACT)[number];
@@ -118,7 +119,7 @@ const projectTool = (tool: any) => ({
     execution: tool.execution,
 });
 
-test('InMemoryTransport lists all 14 tools in registration order with exact titles and annotations', async () => {
+test('InMemoryTransport lists all 15 tools in registration order with exact titles and annotations', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
 
@@ -133,7 +134,7 @@ test('InMemoryTransport lists all 14 tools in registration order with exact titl
     const closed = tools.filter((tool) => tool.annotations?.openWorldHint === false).map((tool) => tool.name).sort();
     assert.deepEqual(closed, ['decide', 'deduplicate_strings', 'primer', 'search_jina_blog', 'security_check', 'sort_by_relevance']);
     const open = tools.filter((tool) => tool.annotations?.openWorldHint === true).map((tool) => tool.name).sort();
-    assert.deepEqual(open, ['capture_screenshot_url', 'extract_pdf', 'guess_datetime_url', 'read_url', 'search_arxiv', 'search_images', 'search_ssrn', 'search_web']);
+    assert.deepEqual(open, ['capture_screenshot_url', 'deep_research', 'extract_pdf', 'guess_datetime_url', 'read_url', 'search_arxiv', 'search_images', 'search_ssrn', 'search_web']);
 });
 
 test('primer keeps its empty schema and answers with or without arguments', async () => {
@@ -156,12 +157,12 @@ test('primer keeps its empty schema and answers with or without arguments', asyn
     assert.match(texts(withoutArguments).join('\n'), /utc:/);
 });
 
-test('the other 13 tools keep strict object schemas and decide and security_check list no null or empty schema pieces', async () => {
+test('the other 14 tools keep strict object schemas and decide and security_check list no null or empty schema pieces', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
 
     const others = tools.filter((tool) => tool.name !== 'primer');
-    assert.equal(others.length, 13);
+    assert.equal(others.length, 14);
     for (const tool of others) {
         const schema = tool.inputSchema as any;
         assert.equal(schema.type, 'object', tool.name);
@@ -280,8 +281,15 @@ test('worker tag and tool filters keep annotations and refuse disabled tools', a
     const nonSearchTools = await listed('/v1?exclude_tags=search');
     assert.deepEqual(nonSearchTools.map((tool) => tool.name), [
         'primer', 'guess_datetime_url', 'capture_screenshot_url', 'read_url',
-        'sort_by_relevance', 'deduplicate_strings', 'decide', 'security_check', 'extract_pdf',
+        'sort_by_relevance', 'deduplicate_strings', 'decide', 'security_check', 'extract_pdf', 'deep_research',
     ]);
+
+    const researchTools = await listed('/v1?include_tags=research');
+    assert.deepEqual(researchTools.map((tool) => tool.name), ['deep_research']);
+
+    const withoutDeepResearch = await listed('/v1?exclude_tools=deep_research');
+    assert.equal(withoutDeepResearch.length, 14);
+    assert.ok(!withoutDeepResearch.some((tool) => tool.name === 'deep_research'));
 
     const includedTools = await listed('/v1?include_tools=primer,read_url');
     assert.deepEqual(includedTools.map((tool) => tool.name), ['primer', 'read_url']);

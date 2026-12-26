@@ -87,8 +87,9 @@ for (const path of ['/v1', '/v1/', '/mcp', '/mcp/']) {
         assert.equal(info.version, packageJson.version);
         assert.equal(info.endpoint, 'https://mcp.jina.ai/v1');
         assert.equal(info.method, 'POST');
-        assert.equal(info.tools_count, 14);
-        assert.equal(info.tools.length, 14);
+        assert.equal(info.tools_count, 15);
+        assert.equal(info.tools.length, 15);
+        assert.ok(info.tools.includes('deep_research'));
         assert.equal(info.api_key.free_key, 'https://jina.ai/?sui=apikey');
         assert.match(info.api_key.note, /10M-token/);
         assert.match(info.server_card, /server-card\.json$/);
@@ -120,7 +121,9 @@ test('POST / with a JSON-RPC body reaches the MCP handler, while GET / stays YAM
     assert.equal(info.get_api_key, 'https://jina.ai/?sui=apikey');
     assert.match(info.api_key_note, /10M-token/);
     assert.match(info.api_key_note, /no signup/);
-    assert.equal(info.tools_count, 14);
+    assert.equal(info.tools_count, 15);
+    assert.ok(info.tools.some((tool: string) => tool.startsWith('deep_research - ')));
+    assert.match(info.api_key.needed, /deep_research/);
     assert.match(info.endpoints.mcp, /Alias for \/v1/);
     assert.doesNotMatch(JSON.stringify(info), /signing up for an account/);
 });
@@ -163,7 +166,7 @@ for (const path of [
     '/v1/server-card',
     '/mcp/server-card',
 ]) {
-    test(`GET ${path} returns the MCP server card with all 14 tools`, async () => {
+    test(`GET ${path} returns the MCP server card with all 15 tools`, async () => {
         const response = await fetchWorker(path);
 
         assert.equal(response.status, 200);
@@ -177,9 +180,10 @@ for (const path of [
         assert.equal(card.remotes[0].type, 'streamable-http');
         assert.equal(card.remotes[0].url, 'https://mcp.jina.ai/v1');
         assert.ok(card.remotes[0].supportedProtocolVersions.includes('2025-11-25'));
-        assert.equal(card.tool_count, 14);
-        assert.equal(new Set(card.tools).size, 14);
-        assert.ok('search' in card.tags && 'decision' in card.tags);
+        assert.equal(card.tool_count, 15);
+        assert.equal(new Set(card.tools).size, 15);
+        assert.ok('search' in card.tags && 'decision' in card.tags && 'research' in card.tags);
+        assert.deepEqual(card.tags.research, ['deep_research']);
         assert.ok('safety_filter' in card.parameters && 'verify' in card.parameters);
         assert.equal(card.authentication.type, 'bearer');
         assert.equal(card.authentication.required, false);
@@ -267,6 +271,7 @@ test('initialize instructions route local command/tool gating and visual chart/t
     assert.match(instructions, /extract_pdf/);
     assert.match(instructions, /tables, code blocks/);
     assert.match(instructions, /fail closed/);
+    assert.match(instructions, /deep_research/);
 });
 
 test('self-hosted API_BASE_URL routes decide calls to the configured endpoint', async () => {

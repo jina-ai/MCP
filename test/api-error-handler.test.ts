@@ -28,6 +28,34 @@ test('a 429 from api.jina.ai is a rate limit on the key, with the reason it gave
     assert.match(message, /Reason given: Rate limit of 500 RPM reached$/);
 });
 
+test('a deepsearch 429 for server busy is capacity, not a key rate limit', async () => {
+    const DEEPSEARCH = 'https://deepsearch.jina.ai/v1/chat/completions';
+    const busy = await describeApiError(respond(DEEPSEARCH, 429,
+        { detail: 'server busy: queue wait exceeded' }, { statusText: 'Too Many Requests' }));
+
+    assert.match(busy, /^The deep research service is temporarily busy\./);
+    assert.match(busy, /not a limit on your API key/);
+    assert.match(busy, /upgrading it will not help/);
+    assert.match(busy, /Retry in a minute\./);
+    assert.match(busy, /Reason given: server busy: queue wait exceeded$/);
+    assert.doesNotMatch(busy, /Rate limit exceeded/);
+
+    const plain = await describeApiError(respond(DEEPSEARCH, 429, 'Rate exceeded.', { statusText: 'Too Many Requests' }));
+    assert.match(plain, /^The deep research service is temporarily busy\./);
+    assert.doesNotMatch(plain, /Rate exceeded/);
+
+    const capacity = await describeApiError(respond(DEEPSEARCH, 429,
+        { detail: 'server busy: insufficient time remaining before request timeout' },
+        { headers: { 'retry-after': '30' } }));
+    assert.match(capacity, /will not help\. Retry after 30s\. Reason given: server busy/);
+});
+
+test('a key 429 still says rate limit', async () => {
+    const key = await describeApiError(respond(API, 429, { detail: 'Rate limit of 500 RPM reached' }));
+    assert.match(key, /^Rate limit exceeded\./);
+    assert.match(key, /Reason given: Rate limit of 500 RPM reached$/);
+});
+
 test('the wait a service asks for is passed on', async () => {
     const seconds = await describeApiError(respond(API, 429, { detail: 'slow down' }, { headers: { 'retry-after': '12' } }));
     assert.match(seconds, /Retry after 12s\. Reason given: slow down$/);

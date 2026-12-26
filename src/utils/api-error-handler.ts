@@ -46,6 +46,7 @@ const AUTH_FAILED_MESSAGE = `Authentication failed. Please set your API key in t
 const OUT_OF_QUOTA_MESSAGE = "This key is out of quota. Please top up this key at https://jina.ai";
 const RATE_LIMITED_MESSAGE = "Rate limit exceeded. Please upgrade your API key to get higher rate limits. Visit https://jina.ai to manage your subscription and increase your usage limits.";
 const SVIP_AT_CAPACITY_MESSAGE = "The search service is temporarily at capacity. This is not a limit on your API key, so upgrading it will not help.";
+const DEEPSEARCH_AT_CAPACITY_MESSAGE = "The deep research service is temporarily busy. This is not a limit on your API key, so upgrading it will not help.";
 
 /** Statuses about the caller's key rather than the request, answered with a fixed message */
 const ACCOUNT_ERROR_MESSAGES: Record<number, string> = {
@@ -89,6 +90,15 @@ function isFromSvip(response: Response): boolean {
 	}
 }
 
+/** Whether the response came from dipsearch.jina.ai (deep_research). */
+function isFromDeepsearch(response: Response): boolean {
+	try {
+		return new URL(response.url).hostname === "deepsearch.jina.ai";
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Describe why a Jina API call failed, in words a model can act on.
  *
@@ -115,6 +125,17 @@ export async function describeApiError(response: Response): Promise<string> {
 
 	if (response.status === 429 && isFromSvip(response)) {
 		return `${SVIP_AT_CAPACITY_MESSAGE}${retry || " Retry in a few seconds."}${reason}`;
+	}
+
+	// dipsearch has no per-key rate limit either. Its 429 is the queue or the
+	// request budget saying the service is out of slots ("server busy: ..."),
+	// and Cloud Run in front of it answers 429 with a plain-text notice.
+	if (
+		response.status === 429 &&
+		isFromDeepsearch(response) &&
+		(detail.text.toLowerCase().startsWith("server busy") || !detail.fromApi)
+	) {
+		return `${DEEPSEARCH_AT_CAPACITY_MESSAGE}${retry || " Retry in a minute."}${reason}`;
 	}
 
 	const accountError = ACCOUNT_ERROR_MESSAGES[response.status];

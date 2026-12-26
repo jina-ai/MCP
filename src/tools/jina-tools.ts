@@ -9,7 +9,9 @@ import { searchImages, type SearchImageArgs } from "../utils/image-search.js";
 import { lazyGreedySelection, lazyGreedySelectionWithSaturation } from "../utils/submodular-optimization.js";
 import { applyTokenGuardrail } from "../utils/token-guardrail.js";
 import { applySafetyFilter, ownFields } from "../utils/safety.js";
+import { DEEP_RESEARCH_TRUNCATION_HINT, runDeepResearch } from "../utils/deep-research.js";
 import {
+	DEEP_RESEARCH_HEARTBEAT_MS,
 	EMBEDDINGS_TIMEOUT_MS,
 	EXTRACT_PDF_TIMEOUT_MS,
 	MAX_BATCH_SIZE,
@@ -978,6 +980,90 @@ export function registerJinaTools(server: McpServer, getProps: () => any, enable
 
 					// Captions are PDF text from outside the caller; screen them when asked.
 					return screen({ content: contentItems }, safety_filter, undefined, [summaryText]);
+				} catch (error) {
+					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			},
+		);
+	}
+
+	// Deep research tool - runs a multi-step research agent with dipsearch and
+	// returns one cited Markdown answer. The upstream call can take minutes, so
+	// progress notifications keep MCP clients from timing it out, and client
+	// cancellation aborts the upstream request to free its slot.
+	if (isToolEnabled("deep_research")) {
+		server.registerTool(
+			"deep_research",
+			readOnlyTool("Deep Research", true, "Run a multi-step research agent over the web and return one cited Markdown answer. Takes up to several minutes and costs more than search_web or read_url; use for multi-hop research questions, not simple lookups.", {
+				query: z.string().min(1).describe("The research question to answer.")
+			}),
+			async ({ query }: { query: string }, extra?: {
+				signal?: AbortSignal;
+				_meta?: { progressToken?: string | number };
+				sendNotification?: (notification: any) => Promise<void>;
+			}) => {
+				try {
+					const props = getProps();
+
+					const tokenError = checkBearerToken(props.bearerToken);
+					if (tokenError) {
+						return tokenError;
+					}
+
+					if (!query.trim()) {
+						return createErrorResponse("Error: query must not be empty");
+					}
+
+					const progressToken = extra?._meta?.progressToken;
+					const hasProgress = progressToken !== undefined && progressToken !== null;
+					let progress = 0;
+					const sendProgress = async () => {
+						if (!hasProgress || !extra?.sendNotification) return;
+						progress += 1;
+						try {
+							await extra.sendNotification({
+								method: "notifications/progress",
+								params: {
+									progressToken,
+									progress,
+									message: "Deep research in progress",
+								},
+							});
+						} catch {
+							// Progress is advisory; the answer still comes back.
+						}
+					};
+
+					let heartbeat: ReturnType<typeof setInterval> | undefined;
+					if (hasProgress) {
+						await sendProgress();
+						heartbeat = setInterval(() => {
+							void sendProgress();
+						}, DEEP_RESEARCH_HEARTBEAT_MS);
+					}
+
+					try {
+						const outcome = await runDeepResearch({
+							query,
+							bearerToken: props.bearerToken,
+							baseUrl: props.deepsearchBaseUrl,
+							cancelSignal: extra?.signal,
+							requestSignal: props.requestSignal,
+						});
+
+						if (!outcome.ok) {
+							if (outcome.kind === "http") {
+								return handleApiError(outcome.response, "Deep research");
+							}
+							return createErrorResponse(`Error: ${outcome.message}`);
+						}
+
+						return await applyTokenGuardrail({
+							content: [{ type: "text" as const, text: outcome.text }],
+						}, props.bearerToken, getClientName(), props.apiBaseUrl, props.maxResponseTokens, DEEP_RESEARCH_TRUNCATION_HINT);
+					} finally {
+						if (heartbeat !== undefined) clearInterval(heartbeat);
+					}
 				} catch (error) {
 					return createErrorResponse(`Error: ${error instanceof Error ? error.message : String(error)}`);
 				}

@@ -20,6 +20,7 @@ const TOOL_NAMES = [
     'primer', 'guess_datetime_url', 'capture_screenshot_url', 'read_url',
     'search_web', 'search_arxiv', 'search_ssrn', 'search_jina_blog', 'search_images',
     'sort_by_relevance', 'deduplicate_strings', 'decide', 'security_check', 'extract_pdf',
+    'deep_research',
 ];
 
 const REQUIRED_BY_TOOL: Record<string, string[] | undefined> = {
@@ -37,6 +38,7 @@ const REQUIRED_BY_TOOL: Record<string, string[] | undefined> = {
     decide: ['state', 'questions'],
     security_check: ['state', 'pack'],
     extract_pdf: undefined,
+    deep_research: ['query'],
 };
 
 let stub: ReturnType<typeof stubFetch> | undefined;
@@ -172,6 +174,12 @@ function assertSchemaContract(tools: any[], source: string) {
     assert.equal(images.return_url.default, false, `${source} search_images.return_url`);
     assert.equal(toolByName(tools, 'extract_pdf').inputSchema.properties.max_edge.default, 1024, `${source} extract_pdf.max_edge`);
 
+    // deep_research takes only a non-empty query.
+    const deepResearch = toolByName(tools, 'deep_research').inputSchema.properties;
+    assert.deepEqual(Object.keys(deepResearch), ['query'], `${source} deep_research properties`);
+    assert.equal(deepResearch.query.type, 'string', `${source} deep_research.query type`);
+    assert.equal(deepResearch.query.minLength, 1, `${source} deep_research.query minLength`);
+
     // URI formats.
     assert.equal(toolByName(tools, 'guess_datetime_url').inputSchema.properties.url.format, 'uri', source);
     assert.equal(toolByName(tools, 'capture_screenshot_url').inputSchema.properties.url.format, 'uri', source);
@@ -216,7 +224,7 @@ function assertSchemaContract(tools: any[], source: string) {
     );
 }
 
-test('InMemoryTransport and Worker POST /v1 list the same 14 Draft-07 tool schemas', async () => {
+test('InMemoryTransport and Worker POST /v1 list the same 15 Draft-07 tool schemas', async () => {
     const client = await connect();
     const inMemory = (await client.listTools()).tools;
     assertSchemaContract(inMemory, 'InMemoryTransport');
@@ -495,6 +503,23 @@ test('malformed URLs are rejected by z.url() before any upstream fetch', async (
     assert.equal(accepted.isError, undefined);
     assert.equal(fetchStub.calls.length, 1);
     assert.equal(fetchStub.calls[0].host, 'svip.jina.ai');
+});
+
+test('deep_research rejects an empty or whitespace-only query before any fetch', async () => {
+    const fetchStub = stubFetch(() => {
+        throw new Error('fetch must not be called');
+    });
+    stub = fetchStub;
+    const client = await connect();
+
+    const empty = await client.callTool({ name: 'deep_research', arguments: { query: '' } }) as any;
+    assert.equal(empty.isError, true);
+    assert.match(textOf(empty), /query/);
+
+    const blank = await client.callTool({ name: 'deep_research', arguments: { query: '   \n\t ' } }) as any;
+    assert.equal(blank.isError, true);
+    assert.match(textOf(blank), /query must not be empty/);
+    assert.equal(fetchStub.calls.length, 0);
 });
 
 test('oversized constrained collections fail fast with one bounded error and no fetch', async () => {

@@ -4,6 +4,7 @@ import { registerJinaTools } from "./tools/jina-tools.js";
 import { stringify as yamlStringify } from "yaml";
 import packageJson from "../package.json";
 import { describeLimits } from "./utils/limits.js";
+import { DEFAULT_DEEPSEARCH_BASE_URL } from "./utils/deep-research.js";
 import { FREE_API_KEY_HINT, FREE_API_KEY_URL } from "./utils/api-error-handler.js";
 import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 
@@ -20,16 +21,18 @@ const TOOL_TAGS: Record<string, string[]> = {
 	utility: ["primer", "guess_datetime_url", "extract_pdf"],
 	rerank: ["sort_by_relevance", "deduplicate_strings"],
 	decision: ["decide", "security_check"],
+	research: ["deep_research"],
 };
 
 // All available tools
 const ALL_TOOLS = [
 	"primer", "read_url", "capture_screenshot_url", "guess_datetime_url",
 	"search_web", "search_arxiv", "search_ssrn", "search_images", "search_jina_blog",
-	"sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf"
+	"sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf",
+	"deep_research"
 ];
 const KEYLESS_TOOLS = ["primer", "read_url", "capture_screenshot_url", "guess_datetime_url", "search_jina_blog"];
-const KEYED_TOOLS = ["search_web", "search_arxiv", "search_ssrn", "search_images", "sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf"];
+const KEYED_TOOLS = ["search_web", "search_arxiv", "search_ssrn", "search_images", "sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf", "deep_research"];
 
 const MCP_ENDPOINT = "https://mcp.jina.ai/v1";
 const SERVER_CARD_URL = "https://mcp.jina.ai/.well-known/mcp/server-card.json";
@@ -269,6 +272,7 @@ Use search and read tools for anything online - current events, a URL the user p
 
 Picking a tool:
 - search_web returns titles, URLs and engine snippets. For page-level passages, pass \`question\` to read_url on the results you chose. A snippet is not a source for exact values: verify version numbers, commands and error strings against the page.
+- deep_research runs a multi-step research agent over the web and returns one cited Markdown answer. It takes up to several minutes and costs more than search_web plus read_url, so use it for multi-hop research questions, not simple lookups.
 - read_url fetches one page as markdown. Pass \`question\` to get only the answering passages instead of the whole body; omit \`question\` for tables, code blocks, or exact lists, since passage ranking drops them. Pass \`verify: true\` to check that a passage actually answers, and \`ocr: true\` for scanned pages, formulas, or image-backed tables.
 - \`search_web\`, \`search_arxiv\`, \`search_ssrn\` and \`read_url\` accept an array on \`query\`/\`url\`; pass an array to run them concurrently instead of repeating single calls.
 - search_arxiv for preprints, search_ssrn for social science and finance, search_jina_blog for Jina's own models and releases.
@@ -324,6 +328,12 @@ export default {
 
 		// API base URL for embedding/reranker endpoints (bypasses Cloudflare proxy issues)
 		props.apiBaseUrl = env.API_BASE_URL || 'https://api.jina.ai';
+
+		// Endpoint for deep_research (dipsearch, OpenAI-compatible).
+		props.deepsearchBaseUrl = env.DEEPSEARCH_BASE_URL || DEFAULT_DEEPSEARCH_BASE_URL;
+
+		// Abort upstream calls when the client disconnects.
+		props.requestSignal = request.signal;
 
 		// Client identity for the response-size guardrail. This server is stateless -
 		// createMcpHandler gets no `storage`, so WorkerTransport never replays the
@@ -571,7 +581,7 @@ JSON:
 				},
 				api_key: {
 					not_needed: "primer, read_url, capture_screenshot_url, guess_datetime_url, search_jina_blog",
-					needed: "search_web, search_arxiv, search_ssrn, search_images, sort_by_relevance, deduplicate_strings, decide, security_check, extract_pdf, and read_url with a question (without a key it returns the full page)"
+					needed: "search_web, search_arxiv, search_ssrn, search_images, sort_by_relevance, deduplicate_strings, decide, security_check, extract_pdf, deep_research, and read_url with a question (without a key it returns the full page)"
 				},
 				// Printed from the constants the tools use, so this cannot go stale.
 				time_limits: describeLimits(),
@@ -595,7 +605,8 @@ JSON:
 					"deduplicate_strings - Select top-k semantically distinct strings",
 					"decide - Answer closed questions about a state (a choice, a yes/no, a score) with a probability for every answer, using jina-decision-v1",
 					"security_check - Run a named pack from jina-ai/security-questions against a state and return thresholded labels with ATLAS and OWASP mappings",
-					"extract_pdf - Extract figures, tables and equations from a PDF"
+					"extract_pdf - Extract figures, tables and equations from a PDF",
+					"deep_research - Run a multi-step research agent over the web and return one cited Markdown answer; takes up to several minutes"
 				]
 			};
 
