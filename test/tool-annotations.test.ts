@@ -250,18 +250,26 @@ test('filtered InMemoryTransport registration keeps order and annotations', asyn
 
 test('worker /v1 and /mcp tools/list match InMemoryTransport tool definitions', async () => {
     const client = await connect();
-    const baseline = (await client.listTools()).tools;
+    const baseline = (await client.listTools()).tools.filter((tool) => tool.name !== 'deep_research');
+    assert.equal(baseline.length, TOOL_CONTRACT.length - 1);
 
     for (const path of ['/v1', '/mcp']) {
         const response = await postJson(path, TOOLS_LIST_BODY);
         assert.equal(response.status, 200, path);
         const message = await rpcResult(response);
         const tools = message.result.tools as any[];
-        assert.equal(tools.length, TOOL_CONTRACT.length, path);
-        assert.deepEqual(tools.map((tool) => tool.name), TOOL_CONTRACT.map((entry) => entry.name), path);
+        assert.equal(tools.length, baseline.length, path);
+        assert.deepEqual(tools.map((tool) => tool.name), baseline.map((tool) => tool.name), path);
+        assert.ok(!tools.some((tool) => tool.name === 'deep_research'), path);
         assert.deepEqual(tools.map(projectTool), baseline.map(projectTool), path);
         for (const tool of tools) assertAnnotatedTool(tool);
     }
+
+    const optIn = await postJson('/v1?include_tools=deep_research', TOOLS_LIST_BODY);
+    assert.equal(optIn.status, 200);
+    const optInTools = (await rpcResult(optIn)).result.tools as any[];
+    assert.deepEqual(optInTools.map((tool) => tool.name), ['deep_research']);
+    for (const tool of optInTools) assertAnnotatedTool(tool);
 });
 
 test('worker tag and tool filters keep annotations and refuse disabled tools', async () => {
@@ -281,7 +289,7 @@ test('worker tag and tool filters keep annotations and refuse disabled tools', a
     const nonSearchTools = await listed('/v1?exclude_tags=search');
     assert.deepEqual(nonSearchTools.map((tool) => tool.name), [
         'primer', 'guess_datetime_url', 'capture_screenshot_url', 'read_url',
-        'sort_by_relevance', 'deduplicate_strings', 'decide', 'security_check', 'extract_pdf', 'deep_research',
+        'sort_by_relevance', 'deduplicate_strings', 'decide', 'security_check', 'extract_pdf',
     ]);
 
     const researchTools = await listed('/v1?include_tags=research');

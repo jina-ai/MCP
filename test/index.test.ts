@@ -271,7 +271,10 @@ test('initialize instructions route local command/tool gating and visual chart/t
     assert.match(instructions, /extract_pdf/);
     assert.match(instructions, /tables, code blocks/);
     assert.match(instructions, /fail closed/);
-    assert.match(instructions, /deep_research/);
+    assert.doesNotMatch(instructions, /deep_research/);
+
+    const withResearch = await sseResult(await postJson('/v1?include_tags=research', INIT_BODY));
+    assert.match(withResearch.result.instructions, /deep_research/);
 });
 
 test('self-hosted API_BASE_URL routes decide calls to the configured endpoint', async () => {

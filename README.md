@@ -80,7 +80,7 @@ The endpoints `/mcp` and `/sse` are aliases of `/v1`. All use the Streamable HTT
 | `decide` | Answer closed questions about a text with a probability for every answer | Yes |
 | `security_check` | Run a security-questions pack against a text or JSON state and return thresholded labels | Yes |
 | `extract_pdf` | Extract figures, tables and equations from a PDF, given an arXiv id or a URL on arxiv.org, ssrn.com, openreview.net or aclanthology.org | Yes |
-| `deep_research` | Run a multi-step research agent over the web and return a cited Markdown answer. Takes up to several minutes | Yes |
+| `deep_research` | Run a multi-step research agent over the web and return a cited Markdown answer. Takes up to several minutes. Opt-in: enable with `include_tools=deep_research` or `include_tags=research` | Yes |
 
 Tools marked Optional work without a key at a lower [rate limit](https://jina.ai/api-dashboard/rate-limit). `read_url` and the search tools other than `search_images` accept an array of up to 5 URLs or queries and process them concurrently, with the other arguments applied to every entry.
 
@@ -120,6 +120,8 @@ A `read_url` call takes at most 8 MB of page text from the reader over all its U
 ### `deep_research`
 
 `deep_research` takes one `query` and runs a multi-step research agent over the web, returning a single cited Markdown answer. The reasoning trace and service statistics are not returned. It takes up to several minutes (540s server timeout, with its own upstream budget of 510s) and costs more than `search_web` or `read_url`, so use it for multi-hop research questions rather than simple lookups.
+
+It is opt-in and is not registered by default, because leaving it out keeps the default tool list and its prompt overhead smaller. Enable it on the endpoint with `?include_tools=deep_research` or `?include_tags=research`.
 
 ```jsonc
 { "query": "How do the major inference engines compare on long-context throughput?" }
@@ -217,7 +219,7 @@ Every registered tool costs context tokens for its name, description and schema.
 | `exclude_tags` | Remove the tools with these tags | `exclude_tags=rerank,utility` |
 | `exclude_tools` | Remove these tools | `exclude_tools=search_ssrn,search_images` |
 
-The `include` parameters select the tools to register, and the `exclude` parameters remove tools from that selection. Without an `include` parameter, the selection starts from all tools.
+The `include` parameters select the tools to register, and the `exclude` parameters remove tools from that selection. Without an `include` parameter, the selection starts from the default tools, which exclude the opt-in tools (`deep_research`). Pass `include_tools=deep_research` or `include_tags=research` to register `deep_research`.
 
 | Tag | Tools |
 |---|---|

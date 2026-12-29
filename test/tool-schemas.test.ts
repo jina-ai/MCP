@@ -229,7 +229,7 @@ test('InMemoryTransport and Worker POST /v1 list the same 15 Draft-07 tool schem
     const inMemory = (await client.listTools()).tools;
     assertSchemaContract(inMemory, 'InMemoryTransport');
 
-    const response = await postJson('/v1', TOOLS_LIST_BODY);
+    const response = await postJson(`/v1?include_tools=${TOOL_NAMES.join(',')}`, TOOLS_LIST_BODY);
     assert.equal(response.status, 200);
     const message = await rpcResult(response);
     const workerTools = message.result.tools as any[];
@@ -237,6 +237,12 @@ test('InMemoryTransport and Worker POST /v1 list the same 15 Draft-07 tool schem
 
     const shape = (tools: any[]) => tools.map((tool) => ({ name: tool.name, inputSchema: tool.inputSchema }));
     assert.deepEqual(shape(workerTools), shape(inMemory));
+
+    const defaultResponse = await postJson('/v1', TOOLS_LIST_BODY);
+    assert.equal(defaultResponse.status, 200);
+    const defaultTools = (await rpcResult(defaultResponse)).result.tools as any[];
+    assert.equal(defaultTools.length, TOOL_NAMES.length - 1);
+    assert.ok(!defaultTools.some((tool) => tool.name === 'deep_research'));
 });
 
 test('unknown keys are stripped at runtime and never reach upstream APIs', async () => {

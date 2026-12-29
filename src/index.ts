@@ -31,6 +31,11 @@ const ALL_TOOLS = [
 	"sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf",
 	"deep_research"
 ];
+// deep_research runs a slow, expensive research agent, so it is left out of
+// the default tool list and registered only when a request includes it
+// explicitly via include_tools=deep_research or include_tags=research.
+const OPT_IN_TOOLS = ["deep_research"];
+const DEFAULT_TOOLS = ALL_TOOLS.filter((tool) => !OPT_IN_TOOLS.includes(tool));
 const KEYLESS_TOOLS = ["primer", "read_url", "capture_screenshot_url", "guess_datetime_url", "search_jina_blog"];
 const KEYED_TOOLS = ["search_web", "search_arxiv", "search_ssrn", "search_images", "sort_by_relevance", "deduplicate_strings", "decide", "security_check", "extract_pdf", "deep_research"];
 
@@ -110,6 +115,8 @@ function buildServerDescriptor() {
 		supported_protocol_versions: SUPPORTED_PROTOCOL_VERSIONS,
 		tools_count: ALL_TOOLS.length,
 		tools: ALL_TOOLS,
+		opt_in_tools: OPT_IN_TOOLS,
+		default_tools_count: DEFAULT_TOOLS.length,
 		server_card: SERVER_CARD_URL,
 		documentation: "https://github.com/jina-ai/MCP",
 		source_code: "https://github.com/jina-ai/MCP",
@@ -163,6 +170,7 @@ function buildServerCard() {
 		},
 		tools: ALL_TOOLS,
 		tool_count: ALL_TOOLS.length,
+		opt_in_tools: OPT_IN_TOOLS,
 		tags: TOOL_TAGS,
 		authentication: {
 			type: "bearer",
@@ -176,7 +184,7 @@ function buildServerCard() {
 			optional_key_tools: ["read_url"],
 		},
 		parameters: {
-			include_tools: "Comma-separated tool names to include",
+			include_tools: "Comma-separated tool names to include (deep_research is opt-in: include_tools=deep_research or include_tags=research)",
 			exclude_tools: "Comma-separated tool names to exclude",
 			include_tags: "Comma-separated tool tags to include",
 			exclude_tags: "Comma-separated tool tags to exclude",
@@ -206,15 +214,15 @@ function parseToolFilter(url: URL): Set<string> | null {
 	const includeTags = url.searchParams.get("include_tags");
 	const excludeTags = url.searchParams.get("exclude_tags");
 
-	// If no filters specified, return null (all tools enabled)
+	// With no include parameter, start from the default tools (deep_research is opt-in).
 	if (!includeTools && !excludeTools && !includeTags && !excludeTags) {
-		return null;
+		return new Set<string>(DEFAULT_TOOLS);
 	}
 
-	// Start with all tools, unless include_tags or include_tools is specified (then start empty)
+	// Start with the default tools, unless include_tags or include_tools is specified (then start empty)
 	let enabledTools = (includeTags || includeTools)
 		? new Set<string>()
-		: new Set<string>(ALL_TOOLS);
+		: new Set<string>(DEFAULT_TOOLS);
 
 	// Apply include_tags first (lowest priority) - add tagged tools
 	if (includeTags) {
@@ -272,7 +280,6 @@ Use search and read tools for anything online - current events, a URL the user p
 
 Picking a tool:
 - search_web returns titles, URLs and engine snippets. For page-level passages, pass \`question\` to read_url on the results you chose. A snippet is not a source for exact values: verify version numbers, commands and error strings against the page.
-- deep_research runs a multi-step research agent over the web and returns one cited Markdown answer. It takes up to several minutes and costs more than search_web plus read_url, so use it for multi-hop research questions, not simple lookups.
 - read_url fetches one page as markdown. Pass \`question\` to get only the answering passages instead of the whole body; omit \`question\` for tables, code blocks, or exact lists, since passage ranking drops them. Pass \`verify: true\` to check that a passage actually answers, and \`ocr: true\` for scanned pages, formulas, or image-backed tables.
 - \`search_web\`, \`search_arxiv\`, \`search_ssrn\` and \`read_url\` accept an array on \`query\`/\`url\`; pass an array to run them concurrently instead of repeating single calls.
 - search_arxiv for preprints, search_ssrn for social science and finance, search_jina_blog for Jina's own models and releases.
@@ -281,6 +288,13 @@ Picking a tool:
 - decide answers closed questions about a state with a probability for every answer you offer: pick one of your options, yes or no, or a score on your scale. Use it to classify, route, grade, verify intent or source support, and gate untrusted text or proposed actions before acting. Add an escape option such as \`other\` or \`not_stated\` and fail closed when confidence is low. It does not write or explain.
 - security_check runs a named pack of closed security questions from the jina-ai/security-questions catalog and returns thresholded labels with ATLAS and OWASP mappings. Use \`command-safety\` before risky shell commands and \`tool-guardrails\` before risky tool calls (pass structured JSON state); use decide for custom checks.
 - primer supplies the current time and user location; call it before answering anything time- or location-dependent.`;
+
+const DEEP_RESEARCH_INSTRUCTION = "- deep_research runs a multi-step research agent over the web and returns one cited Markdown answer. It takes up to several minutes and costs more than search_web plus read_url, so use it for multi-hop research questions, not simple lookups.";
+
+function buildServerInstructions(enabledTools: Set<string> | null): string {
+	const deepResearchEnabled = enabledTools === null || enabledTools.has("deep_research");
+	return deepResearchEnabled ? `${SERVER_INSTRUCTIONS}\n${DEEP_RESEARCH_INSTRUCTION}` : SERVER_INSTRUCTIONS;
+}
 
 // Create the MCP server instance with request-scoped props
 // Note: We create a fresh server per request to avoid race conditions with concurrent requests
@@ -292,7 +306,7 @@ function createServer(enabledTools: Set<string> | null, props: Record<string, un
 			version: SERVER_VERSION,
 		},
 		{
-			instructions: SERVER_INSTRUCTIONS,
+			instructions: buildServerInstructions(enabledTools),
 		}
 	);
 
@@ -577,6 +591,8 @@ JSON:
 						"/v1?include_tags=search,read - Only include search and read tools",
 						"/v1?exclude_tools=search_ssrn,search_images - Exclude specific tools"
 					],
+					opt_in_tools: OPT_IN_TOOLS,
+					opt_in_note: "deep_research is left out of the default tool list; enable it with include_tools=deep_research or include_tags=research",
 					precedence: "exclude_tools > exclude_tags > include_tools > include_tags"
 				},
 				api_key: {
@@ -606,7 +622,7 @@ JSON:
 					"decide - Answer closed questions about a state (a choice, a yes/no, a score) with a probability for every answer, using jina-decision-v1",
 					"security_check - Run a named pack from jina-ai/security-questions against a state and return thresholded labels with ATLAS and OWASP mappings",
 					"extract_pdf - Extract figures, tables and equations from a PDF",
-					"deep_research - Run a multi-step research agent over the web and return one cited Markdown answer; takes up to several minutes"
+					"deep_research - Run a multi-step research agent over the web and return one cited Markdown answer; takes up to several minutes (opt-in: enable with include_tools=deep_research or include_tags=research)"
 				]
 			};
 
