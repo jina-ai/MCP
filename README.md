@@ -2,6 +2,8 @@
 
 A remote Model Context Protocol (MCP) server for the Jina [Reader](https://jina.ai/reader), Search, [Embeddings](https://jina.ai/embeddings), [Reranker](https://jina.ai/reranker) and [Decision](https://jina.ai/news/jina-decision-v1-a-general-decision-model-that-leads-on-security/) APIs.
 
+To search the files on your own Mac instead of the web, use the local MCP server in [Omni for Mac](https://github.com/hanxiao/omni-macos), a free app that runs Jina models on the device.
+
 ## Usage
 
 The server runs at `https://mcp.jina.ai/v1`. Some tools work without an API key and others require one, as listed under [Tools](#tools). A free 10M-token API key needs no signup and is available at [jina.ai/?sui=apikey](https://jina.ai/?sui=apikey). If a client does not expand environment variables, replace `${JINA_API_KEY}` with the key itself.
