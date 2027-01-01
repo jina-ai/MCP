@@ -57,7 +57,7 @@ export function registerJinaPrompts(server: McpServer) {
 		{
 			title: "Verify a claim against sources",
 			description:
-				"Find sources for a claim and judge whether they support it, with an explicit confidence and citations.",
+				"Find sources for a claim and judge whether they support it, with a verdict, cited source URLs and what each source says.",
 			argsSchema: {
 				claim: z.string().describe("The claim to check."),
 			},

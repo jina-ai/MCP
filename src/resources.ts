@@ -48,8 +48,8 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
 	read_url: {
 		title: "Read URL",
 		summary:
-			"Fetch a URL (page or PDF) as clean markdown. Pass `question` to get only the passages answering it instead of the whole page.",
-		args: "`url` (required, one URL or up to 5); `question`; `topk` (default 1); `chunk_size` (default 100); `verify`; `ocr`; `page`; `withAllLinks`; `withAllImages`; `safety_filter`.",
+			"Fetch a URL (page or PDF) as clean markdown. Pass `question` to get only the passages answering it instead of the whole page; passage ranking needs an API key, and without one the full page is returned.",
+		args: "`url` (required, one URL or up to 5); `question` (passage ranking needs an API key; without one the full page is returned); `topk` (default 1); `chunk_size` (default 100); `verify`; `ocr`; `page`; `withAllLinks`; `withAllImages`; `safety_filter`.",
 	},
 	search_web: {
 		title: "Search Web",
@@ -194,7 +194,7 @@ function buildServerGuide(ctx: ResourceContext): string {
 		"## Behaviour parameters",
 		"",
 		"- `max_tokens`: cap read_url response tokens (0 disables truncation).",
-		"- `safety_filter=on`: screen read, search and extract_pdf output for prompt injection with jina-decision-v1.",
+		"- `safety_filter=on`: screen read, search and extract_pdf output for prompt injection with jina-decision-v1. Needs a Jina API key: without one the result comes back unscreened with a note. On `read_url` with a `question` it also makes svip verify the passages.",
 		"- `verify=on`: verify passages of question reads with jina-decision-v1.",
 		"",
 		"## Limits",
@@ -205,7 +205,7 @@ function buildServerGuide(ctx: ResourceContext): string {
 		"",
 		"## Errors",
 		"",
-		"A failed tool call has `isError: true` and says why in plain text. An unknown tool or malformed request is a JSON-RPC error with a code and message.",
+		"A failed tool call has `isError: true` and says why in plain text, including an unknown tool and invalid arguments. An unknown JSON-RPC method is a JSON-RPC error with a code and message.",
 		"",
 		"## Discovery",
 		"",
@@ -221,7 +221,7 @@ function buildApiKeyGuide(ctx: ResourceContext): string {
 	return [
 		"# Jina API key and rate limits",
 		"",
-		`Get a free 10M-token key at ${FREE_API_KEY_URL}. ${FREE_API_KEY_HINT}`,
+		FREE_API_KEY_HINT,
 		"",
 		"Send it as `Authorization: Bearer <key>` on the MCP endpoint. Calls without a key still reach the keyless tools.",
 		"",

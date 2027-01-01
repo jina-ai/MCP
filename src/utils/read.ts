@@ -1,5 +1,5 @@
 import { withDeadline } from "./timeout.js";
-import { FREE_API_KEY_URL } from "./api-error-handler.js";
+import { FREE_API_KEY_URL, retryHint } from "./api-error-handler.js";
 import { MAX_READ_BODY_BYTES, MAX_READ_CHARS, PASSAGE_BUDGET_MS, PASSAGE_REQUEST_TIMEOUT_MS, READ_REQUEST_TIMEOUT_MS } from "./limits.js";
 
 /** Passage size for question-grounded reads, in words. Counted in words in every script. */
@@ -466,7 +466,9 @@ export async function readUrlFromConfig(
             // the bare status line left the caller unable to tell those apart.
             const body = await response.json().catch(() => null) as { message?: string } | null;
             const reason = body?.message?.split('\n')[0].slice(0, 300);
-            return { error: `HTTP ${response.status}: ${reason || response.statusText}`, url: urlConfig.url };
+            const status = `HTTP ${response.status}: ${reason || response.statusText}`;
+            const retry = retryHint(response);
+            return { error: retry ? `${status.replace(/[.\s]+$/, "")}.${retry}` : status, url: urlConfig.url };
         }
 
         const data = await jsonWithin(response, budget);

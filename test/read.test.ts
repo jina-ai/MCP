@@ -295,3 +295,22 @@ test('the verdict is said on a read that also asks for links', async () => {
     // The links came from the full page, which svip did not look at.
     assert.notEqual(result.screened, true);
 });
+
+test('a plain read failure passes on the wait r.jina.ai asked for', async () => {
+    stub = stubFetch((call) => respond(call.url, 429, { message: 'Rate exceeded' }, { headers: { 'retry-after': '12' } }));
+
+    const result = await readUrlFromConfig({ url: PAGE }, undefined) as any;
+
+    assert.equal(result.error, 'HTTP 429: Rate exceeded. Retry after 12s.');
+});
+
+test('a plain read failure does not mention a wait it was not given or cannot use', async () => {
+    stub = stubFetch((call) => respond(call.url, 429, { message: 'Rate exceeded' }));
+    const noHeader = await readUrlFromConfig({ url: PAGE }, undefined) as any;
+    assert.equal(noHeader.error, 'HTTP 429: Rate exceeded');
+    stub.restore();
+
+    stub = stubFetch((call) => respond(call.url, 401, { message: 'Invalid API key' }, { headers: { 'retry-after': '300' } }));
+    const rejected = await readUrlFromConfig({ url: PAGE }, undefined) as any;
+    assert.equal(rejected.error, 'HTTP 401: Invalid API key');
+});

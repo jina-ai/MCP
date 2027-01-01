@@ -62,7 +62,7 @@ const ACCOUNT_ERROR_MESSAGES: Record<number, string> = {
  * capacity" had no way to know whether to try again in a second or a minute
  * and usually tried at once.
  */
-function retryHint(response: Response): string {
+export function retryHint(response: Response): string {
 	if (response.status !== 429 && response.status !== 503) return "";
 
 	const header = response.headers.get("retry-after");
