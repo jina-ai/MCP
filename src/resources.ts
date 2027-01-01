@@ -49,7 +49,7 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
 		title: "Read URL",
 		summary:
 			"Fetch a URL (page or PDF) as clean markdown. Pass `question` to get only the passages answering it instead of the whole page.",
-		args: "`url` (required, one URL or up to 5); `question`; `topk` (default 1); `chunk_size` (default 100); `verify`; `ocr`; `page`; `withAllLinks`; `withAllImages`; `safety_filter`; `max_tokens`.",
+		args: "`url` (required, one URL or up to 5); `question`; `topk` (default 1); `chunk_size` (default 100); `verify`; `ocr`; `page`; `withAllLinks`; `withAllImages`; `safety_filter`.",
 	},
 	search_web: {
 		title: "Search Web",

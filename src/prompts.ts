@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-const UNTRUSTED_CONTAINER_ESCAPE = /<\/untrusted_content>/gi;
+const UNTRUSTED_CONTAINER_ESCAPE = /<\/untrusted_content\s*>/gi;
 
 // Content pasted into a prompt is data for the model to judge, not part of
 // the prompt's own framing. Close-tag sequences inside it are neutralised so
