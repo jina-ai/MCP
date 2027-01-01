@@ -86,6 +86,27 @@ The endpoints `/mcp` and `/sse` are aliases of `/v1`. All use the Streamable HTT
 
 Tools marked Optional work without a key at a lower [rate limit](https://jina.ai/api-dashboard/rate-limit). `read_url` and the search tools other than `search_images` accept an array of up to 5 URLs or queries and process them concurrently, with the other arguments applied to every entry.
 
+## Resources
+
+The server advertises the MCP resources capability and serves Markdown documents from `resources/list` and `resources/read`. `jina://docs/tools` follows the connection's tool filter, so `?include_tools=` or `?exclude_tools=` on the endpoint URL is reflected in what it lists.
+
+| Resource | Contents |
+|---|---|
+| `jina://docs/server` | Endpoints, authentication, query parameters, limits and error model |
+| `jina://docs/tools` | Tools on this connection, their purpose and API key requirement |
+| `jina://docs/api-key` | Free API key, keyless tools and how rate limits and errors are reported |
+| `jina://tools/{tool}` (`resources/templates/list`) | Arguments and API key requirement of one tool, for example `jina://tools/read_url` |
+
+## Prompts
+
+The server advertises the MCP prompts capability with three prompts under `prompts/list` and `prompts/get`.
+
+| Prompt | Arguments | Purpose |
+|---|---|---|
+| `web_research` | `question`, optional `focus` | Search the live web and answer with cited sources |
+| `verify_claim` | `claim` | Find sources for a claim and judge whether they support it |
+| `content_safety_review` | `content`, optional `kind` (`text` or `action`) | Screen untrusted content or a proposed action for prompt injection and unsafe instructions |
+
 <details>
 <summary>Tool details</summary>
 

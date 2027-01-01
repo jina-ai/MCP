@@ -1,6 +1,8 @@
 import { createMcpHandler } from "agents/mcp";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerJinaTools } from "./tools/jina-tools.js";
+import { registerJinaResources } from "./resources.js";
+import { registerJinaPrompts } from "./prompts.js";
 import { stringify as yamlStringify } from "yaml";
 import packageJson from "../package.json";
 import { describeLimits } from "./utils/limits.js";
@@ -312,6 +314,18 @@ function createServer(enabledTools: Set<string> | null, props: Record<string, un
 
 	// Register all Jina AI tools with props captured in closure (request-scoped)
 	registerJinaTools(server, () => props, enabledTools);
+
+	// Resources and prompts describe the same connection: the docs list the
+	// tools enabled by the request's query parameters.
+	registerJinaResources(server, {
+		endpoint: MCP_ENDPOINT,
+		allTools: ALL_TOOLS,
+		keylessTools: KEYLESS_TOOLS,
+		keyedTools: KEYED_TOOLS,
+		optInTools: OPT_IN_TOOLS,
+		enabledTools,
+	});
+	registerJinaPrompts(server);
 
 	return server;
 }
